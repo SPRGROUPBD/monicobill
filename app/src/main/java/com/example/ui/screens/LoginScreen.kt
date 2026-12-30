@@ -197,7 +197,12 @@ fun LoginScreen(
                   UserAvatar(name = found.name, photoUrl = found.photoUrl, size = 46.dp)
                   Column(modifier = Modifier.weight(1f)) {
                     Text(found.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("${found.depot} Depot • ${found.userId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                      if (found.role == com.example.model.UserRole.SYSTEMADMIN) "All Depots • ${found.userId}"
+                      else "${found.depot.ifBlank { "Assigned" }} Depot • ${found.userId}",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Spacer(Modifier.height(4.dp))
                     RolePill(found.role)
                   }
@@ -278,7 +283,7 @@ fun LoginScreen(
 
       Spacer(Modifier.height(16.dp))
       Text(
-        "Kushtia Depot • Role-Based Access Enabled",
+        "Multi-Depot • Role-Based Access Enabled",
         style = MaterialTheme.typography.bodySmall,
         color = Color.White.copy(alpha = 0.65f),
       )

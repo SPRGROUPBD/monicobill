@@ -97,7 +97,7 @@ fun DeliveryHistoryScreen(
       when (user.role) {
         UserRole.USER -> b.daName == user.name && (b.status == "red" || b.status == "orange")
         UserRole.ADMIN -> b.status == "red" && (selectedDa == "All DAs" || b.daName == selectedDa)
-        UserRole.SUPERADMIN -> b.status == "orange" && (selectedDa == "All DAs" || b.daName == selectedDa)
+        UserRole.SUPERADMIN, UserRole.SYSTEMADMIN -> b.status == "orange" && (selectedDa == "All DAs" || b.daName == selectedDa)
       }
     }
   }
@@ -285,7 +285,8 @@ private fun DeliveryBillCard(
           IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, contentDescription = "Delete bill", tint = CrimsonErr) }
         }
         if (role != UserRole.USER) {
-          if (approvedMode || role == UserRole.ADMIN) {
+          val isSuperOrSys = role == UserRole.SUPERADMIN || role == UserRole.SYSTEMADMIN
+          if (approvedMode || role == UserRole.ADMIN || role == UserRole.SYSTEMADMIN) {
             IconButton(onClick = onEdit) { Icon(Icons.Rounded.Edit, contentDescription = "Edit bill", tint = AmberWarn) }
             IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, contentDescription = "Delete bill", tint = CrimsonErr) }
           }
@@ -294,10 +295,10 @@ private fun DeliveryBillCard(
             OutlinedButton(onClick = onCheck) {
               Icon(Icons.Rounded.FactCheck, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(4.dp))
-              Text(if (role == UserRole.SUPERADMIN) "Recheck" else "Check")
+              Text(if (isSuperOrSys) "Recheck" else "Check")
             }
           }
-          if (!approvedMode && role == UserRole.SUPERADMIN && bill.status == "orange") {
+          if (!approvedMode && isSuperOrSys && bill.status == "orange") {
             Button(
               onClick = onApprove,
               colors = ButtonDefaults.buttonColors(containerColor = EmeraldOk),

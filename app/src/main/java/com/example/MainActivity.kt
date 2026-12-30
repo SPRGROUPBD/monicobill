@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,22 +32,32 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DinnerDining
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Store
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -88,15 +99,27 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppSuite
 import com.example.model.AppTab
 import com.example.model.AppUser
+import com.example.model.DepotConfig
 import com.example.model.UserRole
 import com.example.ui.components.RolePill
 import com.example.ui.components.SyncBadge
 import com.example.ui.components.UserAvatar
+import com.example.ui.screens.BankDashboardScreen
+import com.example.ui.screens.BankDepositEntryScreen
+import com.example.ui.screens.BankManageScreen
 import com.example.ui.screens.BillSummaryScreen
 import com.example.ui.screens.ChangePasswordDialog
+import com.example.ui.screens.ConvEntryScreen
+import com.example.ui.screens.ConvIouScreen
+import com.example.ui.screens.ConvLocationsScreen
+import com.example.ui.screens.ConvSummaryScreen
 import com.example.ui.screens.DeliveryBillEntryScreen
 import com.example.ui.screens.DeliveryDashboardScreen
 import com.example.ui.screens.DeliveryHistoryScreen
+import com.example.ui.screens.DepotBillsScreen
+import com.example.ui.screens.DepotOverviewScreen
+import com.example.ui.screens.DepotParticularsScreen
+import com.example.ui.screens.DepotSettingsScreen
 import com.example.ui.screens.EditProfileDialog
 import com.example.ui.screens.IouManagementScreen
 import com.example.ui.screens.LoginScreen
@@ -145,7 +168,6 @@ private fun allowedTabs(role: UserRole, suite: AppSuite): List<AppTab> = when (s
       AppTab.DELIVERY_SUMMARY,
       AppTab.DELIVERY_TOPSHEET,
       AppTab.USERS,
-      AppTab.SETTINGS,
     )
     UserRole.SUPERADMIN -> listOf(
       AppTab.DELIVERY_DASHBOARD,
@@ -153,7 +175,16 @@ private fun allowedTabs(role: UserRole, suite: AppSuite): List<AppTab> = when (s
       AppTab.DELIVERY_APPROVED,
       AppTab.DELIVERY_SUMMARY,
       AppTab.DELIVERY_TOPSHEET,
-      AppTab.SETTINGS,
+    )
+    UserRole.SYSTEMADMIN -> listOf(
+      AppTab.DELIVERY_DASHBOARD,
+      AppTab.DELIVERY_ENTRY,
+      AppTab.DELIVERY_HISTORY,
+      AppTab.DELIVERY_APPROVED,
+      AppTab.DELIVERY_IOU,
+      AppTab.DELIVERY_SUMMARY,
+      AppTab.DELIVERY_TOPSHEET,
+      AppTab.USERS,
     )
   }
   AppSuite.OFFICE -> listOf(
@@ -163,6 +194,35 @@ private fun allowedTabs(role: UserRole, suite: AppSuite): List<AppTab> = when (s
     AppTab.OFFICE_DINNER,
     AppTab.OFFICE_HSAB,
   )
+  AppSuite.CONVEYANCE -> listOf(
+    AppTab.CONV_ENTRY,
+    AppTab.CONV_SUMMARY,
+    AppTab.CONV_IOU,
+    AppTab.CONV_LOCATIONS,
+  )
+  AppSuite.BANK -> listOf(
+    AppTab.BANK_DASHBOARD,
+    AppTab.BANK_ENTRY,
+    AppTab.BANK_MANAGE,
+  )
+  AppSuite.DEPOT -> listOf(
+    AppTab.DEPOT_OVERVIEW,
+    AppTab.DEPOT_BILLS,
+    AppTab.DEPOT_PARTICULARS,
+  )
+  AppSuite.SETTING -> listOf(
+    AppTab.DEPOT_SETTINGS,
+    AppTab.SETTINGS,
+  )
+}
+
+private fun suiteIcon(suite: AppSuite): ImageVector = when (suite) {
+  AppSuite.DELIVERY -> Icons.Rounded.LocalShipping
+  AppSuite.OFFICE -> Icons.Rounded.ReceiptLong
+  AppSuite.CONVEYANCE -> Icons.Rounded.DirectionsBus
+  AppSuite.BANK -> Icons.Rounded.AccountBalance
+  AppSuite.DEPOT -> Icons.Rounded.Store
+  AppSuite.SETTING -> Icons.Rounded.Settings
 }
 
 private fun tabIcon(tab: AppTab): ImageVector = when (tab) {
@@ -174,13 +234,28 @@ private fun tabIcon(tab: AppTab): ImageVector = when (tab) {
   AppTab.DELIVERY_SUMMARY -> Icons.Rounded.BarChart
   AppTab.DELIVERY_TOPSHEET -> Icons.AutoMirrored.Rounded.Assignment
   AppTab.USERS -> Icons.Rounded.People
-  AppTab.SETTINGS -> Icons.Rounded.Settings
 
   AppTab.OFFICE_DASHBOARD -> Icons.Rounded.Dashboard
   AppTab.OFFICE_LUNCH -> Icons.Rounded.Restaurant
   AppTab.OFFICE_CLEANING -> Icons.Rounded.CleaningServices
   AppTab.OFFICE_DINNER -> Icons.Rounded.DinnerDining
   AppTab.OFFICE_HSAB -> Icons.Rounded.EventAvailable
+
+  AppTab.CONV_ENTRY -> Icons.Rounded.DirectionsBus
+  AppTab.CONV_SUMMARY -> Icons.Rounded.BarChart
+  AppTab.CONV_IOU -> Icons.Rounded.AccountBalanceWallet
+  AppTab.CONV_LOCATIONS -> Icons.Rounded.LocationOn
+
+  AppTab.BANK_DASHBOARD -> Icons.Rounded.Dashboard
+  AppTab.BANK_ENTRY -> Icons.Rounded.Payments
+  AppTab.BANK_MANAGE -> Icons.Rounded.AccountBalance
+
+  AppTab.DEPOT_OVERVIEW -> Icons.Rounded.Dashboard
+  AppTab.DEPOT_BILLS -> Icons.Rounded.Store
+  AppTab.DEPOT_PARTICULARS -> Icons.Rounded.Category
+
+  AppTab.DEPOT_SETTINGS -> Icons.Rounded.AdminPanelSettings
+  AppTab.SETTINGS -> Icons.Rounded.Backup
 }
 
 @Composable
@@ -233,8 +308,8 @@ private fun AuthenticatedShell(
   snackbarHostState: SnackbarHostState,
   vm: MainViewModel,
 ) {
-  val canUseOfficeSuite = user.role == UserRole.ADMIN || user.role == UserRole.SUPERADMIN
-  val effectiveSuite = if (canUseOfficeSuite) state.activeSuite else AppSuite.DELIVERY
+  val canUseAllSuites = user.role != UserRole.USER
+  val effectiveSuite = if (canUseAllSuites) state.activeSuite else AppSuite.DELIVERY
   val tabs = remember(user.role, effectiveSuite) { allowedTabs(user.role, effectiveSuite) }
   val activeTab = if (state.activeTab in tabs) state.activeTab else tabs.first()
   val homeTab = tabs.first()
@@ -264,10 +339,13 @@ private fun AuthenticatedShell(
       topBar = {
         AppHeaderBar(
           user = user,
+          depots = state.depots,
+          activeDepot = state.activeDepot,
           activeSuite = effectiveSuite,
-          canSwitchSuite = canUseOfficeSuite,
+          canSwitchSuite = canUseAllSuites,
           syncState = state.syncState,
           onSuiteSwitch = vm::switchSuite,
+          onDepotSwitch = vm::selectActiveDepot,
           onRefresh = vm::refreshAll,
           onEditProfile = { showEditProfile = true },
           onChangePassword = { showChangePassword = true },
@@ -394,6 +472,18 @@ private fun AuthenticatedShell(
                 onToggleActive = vm::toggleUserActive,
                 onDeleteUser = vm::deleteUser,
               )
+              AppTab.DEPOT_SETTINGS -> DepotSettingsScreen(
+                state = state,
+                onSelectActiveDepot = vm::selectActiveDepot,
+                onSaveDepot = vm::saveDepot,
+                onDeleteDepot = vm::deleteDepot,
+                onTestConnection = vm::testDepotConnection,
+                onClearTestResult = vm::clearDepotTestResult,
+                onFilterDepotChanged = vm::setDepotUserFilter,
+                onSaveDepotUser = vm::saveUserForDepot,
+                onToggleUserActive = vm::toggleUserActiveForDepot,
+                onDeleteUser = vm::deleteUserForDepot,
+              )
               AppTab.SETTINGS -> SettingsBackupScreen(
                 state = state,
                 onExportBackup = vm::exportBackup,
@@ -431,6 +521,51 @@ private fun AuthenticatedShell(
                 onStartEdit = vm::startEditHsab,
                 onCancelEdit = vm::cancelEditHsab,
                 onDelete = vm::deleteHsabBill,
+              )
+
+              AppTab.CONV_ENTRY -> ConvEntryScreen(
+                state = state,
+                onSaveBill = vm::saveConvBill,
+                onDeleteBill = vm::deleteConvBill,
+              )
+              AppTab.CONV_SUMMARY -> ConvSummaryScreen(state = state)
+              AppTab.CONV_IOU -> ConvIouScreen(
+                state = state,
+                onSaveIou = vm::saveConvIou,
+                onDeleteIou = vm::deleteConvIou,
+              )
+              AppTab.CONV_LOCATIONS -> ConvLocationsScreen(
+                state = state,
+                onSaveLocation = vm::saveConvLocation,
+                onDeleteLocation = vm::deleteConvLocation,
+              )
+
+              AppTab.BANK_DASHBOARD -> BankDashboardScreen(
+                state = state,
+                onDeleteDeposit = vm::deleteBankDeposit,
+              )
+              AppTab.BANK_ENTRY -> BankDepositEntryScreen(
+                state = state,
+                onSaveDeposit = vm::saveBankDeposit,
+              )
+              AppTab.BANK_MANAGE -> BankManageScreen(
+                state = state,
+                onSaveBank = vm::saveBank,
+                onToggleActive = vm::toggleBankActive,
+                onDeleteBank = vm::deleteBank,
+              )
+
+              AppTab.DEPOT_OVERVIEW -> DepotOverviewScreen(state = state)
+              AppTab.DEPOT_BILLS -> DepotBillsScreen(
+                state = state,
+                onSaveBill = vm::saveDepotBill,
+                onToggleCheck = vm::toggleDepotBillCheck,
+                onDeleteBill = vm::deleteDepotBill,
+              )
+              AppTab.DEPOT_PARTICULARS -> DepotParticularsScreen(
+                state = state,
+                onSaveParticular = vm::saveDepotParticular,
+                onDeleteParticular = vm::deleteDepotParticular,
               )
             }
           }
@@ -493,16 +628,21 @@ private fun AuthenticatedShell(
 @Composable
 private fun AppHeaderBar(
   user: AppUser,
+  depots: List<DepotConfig>,
+  activeDepot: DepotConfig,
   activeSuite: AppSuite,
   canSwitchSuite: Boolean,
   syncState: com.example.model.SyncState,
   onSuiteSwitch: (AppSuite) -> Unit,
+  onDepotSwitch: (DepotConfig) -> Unit,
   onRefresh: () -> Unit,
   onEditProfile: () -> Unit,
   onChangePassword: () -> Unit,
   onLogout: () -> Unit,
 ) {
   var profileMenuOpen by remember { mutableStateOf(false) }
+  var depotMenuOpen by remember { mutableStateOf(false) }
+  val isSystemAdmin = user.role == UserRole.SYSTEMADMIN
 
   Surface(
     color = NavyDeep,
@@ -540,15 +680,61 @@ private fun AppHeaderBar(
               maxLines = 1,
             )
             Text(
-              "Kushtia Depot • ${user.role.shortLabel}",
+              "${activeDepot.name} Depot • ${user.role.shortLabel}",
               style = MaterialTheme.typography.labelSmall,
               color = Color.White.copy(alpha = 0.72f),
               maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (isSystemAdmin && depots.isNotEmpty()) {
+            Box {
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color.White.copy(alpha = 0.14f),
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .clip(RoundedCornerShape(10.dp))
+                  .clickable { depotMenuOpen = true }
+                  .testTag("depot_switcher_btn"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Icon(Icons.Rounded.SwapHoriz, contentDescription = "Switch depot", tint = Color(0xFF5EEAD4), modifier = Modifier.size(16.dp))
+                  Text(activeDepot.code.ifBlank { activeDepot.name.take(3) }, style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+              }
+              DropdownMenu(expanded = depotMenuOpen, onDismissRequest = { depotMenuOpen = false }) {
+                depots.filter { it.isActive }.forEach { depot ->
+                  DropdownMenuItem(
+                    text = {
+                      Text(
+                        "${depot.name} (${depot.code})",
+                        fontWeight = if (depot.id == activeDepot.id) FontWeight.Bold else FontWeight.Normal,
+                      )
+                    },
+                    leadingIcon = {
+                      Icon(
+                        Icons.Rounded.Storage,
+                        contentDescription = null,
+                        tint = if (depot.id == activeDepot.id) TealAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    },
+                    onClick = {
+                      depotMenuOpen = false
+                      if (depot.id != activeDepot.id) onDepotSwitch(depot)
+                    },
+                  )
+                }
+              }
+            }
+          }
           SyncBadge(state = syncState, onClick = onRefresh, modifier = Modifier.testTag("sync_badge"))
           Box {
             Box(
@@ -596,10 +782,12 @@ private fun AppHeaderBar(
         Row(
           modifier = Modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .clip(RoundedCornerShape(12.dp))
             .background(Color.White.copy(alpha = 0.1f))
             .padding(3.dp),
           horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
           AppSuite.entries.forEach { suite ->
             val selected = activeSuite == suite
@@ -607,20 +795,30 @@ private fun AppHeaderBar(
               shape = RoundedCornerShape(9.dp),
               color = if (selected) TealAccent else Color.Transparent,
               modifier = Modifier
-                .weight(1f)
                 .minimumInteractiveComponentSize()
-                .height(44.dp)
+                .height(48.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .clickable { onSuiteSwitch(suite) }
                 .testTag("suite_${suite.name.lowercase()}"),
             ) {
-              Box(contentAlignment = Alignment.Center) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  suiteIcon(suite),
+                  contentDescription = null,
+                  tint = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+                  modifier = Modifier.size(16.dp),
+                )
                 Text(
                   suite.label,
                   style = MaterialTheme.typography.labelLarge,
-                  color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+                  color = if (selected) Color.White else Color.White.copy(alpha = 0.82f),
                   fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                   maxLines = 1,
+                  softWrap = false,
                 )
               }
             }

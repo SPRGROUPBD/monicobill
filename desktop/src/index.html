@@ -113,6 +113,17 @@
     }
     .sync-btn.syncing svg { animation: spinSync .85s linear infinite; }
     @keyframes spinSync { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .depot-switch-wrap {
+      display: flex; align-items: center; gap: 6px;
+      background: rgba(255,255,255,.12); padding: 3px 8px; border-radius: 9px;
+      border: 1px solid rgba(255,255,255,.2);
+    }
+    .depot-switch-wrap label { margin: 0; font-size: 11px; color: rgba(255,255,255,.8); font-weight: 600; white-space: nowrap; }
+    .depot-switch-wrap select {
+      width: auto; min-width: 110px; max-width: 180px;
+      padding: 4px 8px; border-radius: 6px; font-size: 12px; font-weight: 700;
+      border: none; background: #fff; color: var(--navy-deep); cursor: pointer;
+    }
 
     .layout { display: flex; min-height: calc(100vh - 60px); }
     .sidebar {
@@ -436,7 +447,7 @@
     <div class="auth-card">
       <div class="brand-mark">MP</div>
       <h1 style="color:#0B2545;font-size:24px;">Monico Bill Manager</h1>
-      <p style="color:#64748B;font-size:13px;margin-top:2px;">Monico Pharma Ltd — Kushtia Depot (Unified Suite)</p>
+      <p style="color:#64748B;font-size:13px;margin-top:2px;">Monico Pharma Ltd — Multi-Depot Unified Suite</p>
 
       <div id="authIdForm" style="margin-top:16px;">
         <div style="margin-bottom:10px;">
@@ -476,6 +487,10 @@
         </div>
       </div>
       <div class="topbar-right">
+        <div id="depotSwitchWrap" class="depot-switch-wrap hidden">
+          <label for="depotSwitchSelect">Depot:</label>
+          <select id="depotSwitchSelect" onchange="switchActiveDepot(this.value)" title="Switch active depot database"></select>
+        </div>
         <span id="syncPill" class="sync-pill" onclick="refreshAll()" title="Realtime connection status">Live</span>
         <button id="syncBtn" class="btn btn-sm sync-btn" onclick="refreshAll()" title="Sync real-time data across all tabs">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
@@ -510,18 +525,44 @@
       appId: "1:892965689484:web:0dff1de9620845dfd643a9"
     };
 
+    let masterDb = null;
     let db = null;
+    const secondaryDepotApps = {};
     try {
       if (typeof firebase !== 'undefined' && firebase.initializeApp) {
         firebase.initializeApp(FIREBASE_CONFIG);
-        db = firebase.database();
+        masterDb = firebase.database();
+        db = masterDb;
       }
     } catch {}
-    const RTDB_URL = FIREBASE_CONFIG.databaseURL.replace(/\/$/, '');
+    const MASTER_RTDB_URL = FIREBASE_CONFIG.databaseURL.replace(/\/$/, '');
+    let RTDB_URL = MASTER_RTDB_URL;
 
     const ADDRESS = '04-01, Dr Anowarul Korim Sarok, Kanabiler More, Jugiya, Kushtia-7000';
     const DEFAULT_STAFF = ['Md Sajjad Ahmed', 'Md Shihab Hasan'];
     const PASS_SALT = 'monico_bms_v2';
+
+    const SYSTEM_ADMIN_KEY = 'sysadmin_ks';
+    const SYSTEM_ADMIN_ID = 'KS';
+    const SYSTEM_ADMIN_NAME = 'System Admin';
+    const SYSTEM_ADMIN_PASSWORD_HASH = '57e8ddc84058aba93ab6c8d7e116645fdf121a777f3d663e27bae7112c9df089';
+    const DEFAULT_DEPOT_ID = 'kushtia';
+    const DEFAULT_DEPOT = {
+      id: DEFAULT_DEPOT_ID,
+      code: 'KS',
+      name: 'Kushtia',
+      address: ADDRESS,
+      apiKey: FIREBASE_CONFIG.apiKey,
+      authDomain: FIREBASE_CONFIG.authDomain,
+      databaseUrl: MASTER_RTDB_URL,
+      projectId: FIREBASE_CONFIG.projectId,
+      storageBucket: FIREBASE_CONFIG.storageBucket,
+      messagingSenderId: FIREBASE_CONFIG.messagingSenderId,
+      appId: FIREBASE_CONFIG.appId,
+      measurementId: FIREBASE_CONFIG.measurementId || '',
+      isDefault: true,
+      isActive: true,
+    };
 
     const state = {
       currentUser: null,
@@ -595,6 +636,15 @@
       depotViewTsId: '',
       depotUploadDraft: { billNo: '', fileName: '', fileType: '', fileSize: 0, dataUrl: '' },
       depotFileSearch: '',
+      // Multi-depot & Setting state
+      depots: [{ ...DEFAULT_DEPOT }],
+      activeDepotId: DEFAULT_DEPOT_ID,
+      editingDepotId: null,
+      depotTestMsg: '',
+      depotTestOk: null,
+      depotUserFilterId: DEFAULT_DEPOT_ID,
+      depotUsersMap: {},
+      editingDepotUserKey: null,
     };
 
     // ---- Security & Formatting Helpers ----
@@ -616,11 +666,125 @@
       return isSafeUrl(s);
     }
     function sanitizeKey(k) { return String(k || '').replace(/[.#$[\]/]/g, '_'); }
-    function safeJsonUrl(path) {
-      const clean = String(path || '').replace(/^\/+/, '').split('/').map(s => encodeURIComponent(s)).join('/');
-      return `${RTDB_URL}/${clean}.json`;
+    function normalizeDbUrl(raw) {
+      return String(raw || '').trim().replace(/\/+$/, '');
     }
-    async function fetchWriteJson(path, method, body, ms = 9000) {
+    function isValidRtdbUrl(raw) {
+      const s = normalizeDbUrl(raw);
+      if (!s) return false;
+      try {
+        const u = new URL(s);
+        if (u.protocol !== 'https:') return false;
+        if (u.username || u.password) return false;
+        if (u.search || u.hash) return false;
+        if (u.pathname && u.pathname !== '/') return false;
+        const host = String(u.hostname || '').toLowerCase();
+        return host.endsWith('.firebasedatabase.app') || host.endsWith('.firebaseio.com');
+      } catch {
+        return false;
+      }
+    }
+    function safeJsonUrlAt(baseUrl, path) {
+      const base = normalizeDbUrl(baseUrl);
+      const clean = String(path || '').replace(/^\/+/, '').split('/').map(s => encodeURIComponent(s)).join('/');
+      return `${base}/${clean}.json`;
+    }
+    function safeJsonUrl(path) {
+      return safeJsonUrlAt(RTDB_URL, path);
+    }
+    function getDbForDepot(depot) {
+      const url = normalizeDbUrl(depot?.databaseUrl || MASTER_RTDB_URL);
+      if (!url || url === MASTER_RTDB_URL) return masterDb;
+      if (!isValidRtdbUrl(url)) return null;
+      if (typeof firebase === 'undefined' || !firebase.initializeApp) return null;
+      const appName = 'depot_' + sanitizeKey(depot?.id || url);
+      const sig = `${url}|${depot?.apiKey || ''}|${depot?.projectId || ''}|${depot?.appId || ''}`;
+      if (secondaryDepotApps[appName] && secondaryDepotApps[appName].sig === sig) {
+        return secondaryDepotApps[appName].db;
+      }
+      try {
+        const cfg = {
+          apiKey: depot?.apiKey || FIREBASE_CONFIG.apiKey,
+          authDomain: depot?.authDomain || (depot?.projectId ? `${depot.projectId}.firebaseapp.com` : FIREBASE_CONFIG.authDomain),
+          databaseURL: url,
+          projectId: depot?.projectId || FIREBASE_CONFIG.projectId,
+        };
+        if (depot?.storageBucket) cfg.storageBucket = depot.storageBucket;
+        if (depot?.messagingSenderId) cfg.messagingSenderId = depot.messagingSenderId;
+        if (depot?.appId) cfg.appId = depot.appId;
+        if (depot?.measurementId) cfg.measurementId = depot.measurementId;
+        const app = firebase.initializeApp(cfg, appName + '_' + Math.random().toString(36).slice(2, 6));
+        const sdb = firebase.database(app);
+        secondaryDepotApps[appName] = { url, sig, app, db: sdb };
+        return sdb;
+      } catch {
+        return secondaryDepotApps[appName]?.db || null;
+      }
+    }
+    function getActiveDepot() {
+      const list = Array.isArray(state.depots) && state.depots.length ? state.depots : [DEFAULT_DEPOT];
+      return list.find(d => d.id === state.activeDepotId) || list.find(d => d.isDefault) || list[0] || DEFAULT_DEPOT;
+    }
+    function isDefaultDepot(depot) {
+      return Boolean(depot && (depot.isDefault || depot.id === DEFAULT_DEPOT_ID));
+    }
+    function resolveDepotForUser(u, depots) {
+      const list = Array.isArray(depots) && depots.length ? depots : [DEFAULT_DEPOT];
+      if (u && u.role === 'systemadmin') {
+        let savedId = '';
+        try { savedId = localStorage.getItem('monico_active_depot_id') || ''; } catch {}
+        return list.find(d => d.id === savedId && d.isActive !== false)
+          || list.find(d => d.isDefault)
+          || list[0]
+          || DEFAULT_DEPOT;
+      }
+      const uDepotId = String(u?.depotId || '').trim().toLowerCase();
+      const uDepotName = String(u?.depot || '').trim().toLowerCase();
+      return list.find(d => uDepotId && String(d.id || '').toLowerCase() === uDepotId)
+        || list.find(d => uDepotName && String(d.name || '').toLowerCase() === uDepotName)
+        || list.find(d => d.isDefault)
+        || list[0]
+        || DEFAULT_DEPOT;
+    }
+    function clearDepotDataState() {
+      state.users = {};
+      state.onlineUsers = {};
+      state.bills = [];
+      state.ious = [];
+      state.topSheets = [];
+      state.lunchBills = [];
+      state.cleanBills = [];
+      state.dinnerBills = [];
+      state.hsabBills = [];
+      state.convBills = [];
+      state.convIous = [];
+      state.convLocations = [];
+      state.banks = [];
+      state.bankDeposits = [];
+      state.depotBills = [];
+      state.depotCategories = [];
+      state.depotParticulars = [];
+      state.depotReportEntries = [];
+      state.depotReports = [];
+      state.depotTopSheets = [];
+      state.depotUploads = [];
+      state.editingBill = null;
+      state.editingIou = null;
+      state.editingUserKey = null;
+      state.editingDepotUserKey = null;
+      state.editingLunch = null;
+      state.editingCleaning = null;
+      state.editingDinner = null;
+      state.editingHsab = null;
+      state.convDraft = null;
+      state.convIouDraft = null;
+      state.bankDraft = null;
+      state.depositDraft = null;
+      state.depotBillDraft = null;
+      state.deletePreviewResults = null;
+      state.approvedPrintIndex = 0;
+    }
+    async function fetchWriteJsonAt(baseUrl, path, method, body, ms = 9000) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), ms);
       try {
@@ -629,11 +793,95 @@
           opts.headers = { 'Content-Type': 'application/json' };
           opts.body = JSON.stringify(body);
         }
-        const res = await fetch(safeJsonUrl(path), opts);
+        const res = await fetch(safeJsonUrlAt(baseUrl, path), opts);
         if (!res.ok) throw new Error(`Firebase HTTP ${res.status}`);
         return await res.json();
       } finally {
         clearTimeout(timer);
+      }
+    }
+    async function fetchWriteJson(path, method, body, ms = 9000) {
+      return fetchWriteJsonAt(RTDB_URL, path, method, body, ms);
+    }
+    async function rtdbGetAt(baseUrl, path, ms = 8000) {
+      return fetchJsonWithTimeout(safeJsonUrlAt(baseUrl, path), ms);
+    }
+    async function rtdbSetAt(baseUrl, path, val) {
+      return fetchWriteJsonAt(baseUrl, path, 'PUT', val);
+    }
+    async function rtdbUpdateAt(baseUrl, path, patch) {
+      return fetchWriteJsonAt(baseUrl, path, 'PATCH', patch);
+    }
+    async function rtdbRemoveAt(baseUrl, path) {
+      return fetchWriteJsonAt(baseUrl, path, 'DELETE');
+    }
+    async function masterGet(path, ms = 8000) {
+      try { return await rtdbGetAt(MASTER_RTDB_URL, path, ms); }
+      catch (err) {
+        if (masterDb) {
+          const snap = await withTimeout(masterDb.ref(path).once('value'), ms, 'Master read timed out');
+          return snap.val();
+        }
+        throw err;
+      }
+    }
+    async function masterSet(path, val) {
+      try { await rtdbSetAt(MASTER_RTDB_URL, path, val); }
+      catch (err) {
+        if (masterDb) { await withTimeout(masterDb.ref(path).set(val), 6000, 'Master save timed out'); return; }
+        throw err;
+      }
+    }
+    async function masterUpdate(path, patch) {
+      try { await rtdbUpdateAt(MASTER_RTDB_URL, path, patch); }
+      catch (err) {
+        if (masterDb) { await withTimeout(masterDb.ref(path).update(patch), 6000, 'Master update timed out'); return; }
+        throw err;
+      }
+    }
+    async function masterRemove(path) {
+      try { await rtdbRemoveAt(MASTER_RTDB_URL, path); }
+      catch (err) {
+        if (masterDb) { await withTimeout(masterDb.ref(path).remove(), 6000, 'Master delete timed out'); return; }
+        throw err;
+      }
+    }
+    async function fetchDepotsList() {
+      try {
+        const raw = await masterGet('Depots', 7000);
+        const list = [];
+        Object.entries(raw && typeof raw === 'object' ? raw : {}).forEach(([k, o]) => {
+          if (!o || typeof o !== 'object') return;
+          const url = normalizeDbUrl(o.databaseUrl || '');
+          if (!o.name || !isValidRtdbUrl(url)) return;
+          list.push({
+            id: o.id || k,
+            code: String(o.code || '').toUpperCase(),
+            name: String(o.name || k),
+            address: String(o.address || ''),
+            apiKey: String(o.apiKey || ''),
+            authDomain: String(o.authDomain || ''),
+            databaseUrl: url,
+            projectId: String(o.projectId || ''),
+            storageBucket: String(o.storageBucket || ''),
+            messagingSenderId: String(o.messagingSenderId || ''),
+            appId: String(o.appId || ''),
+            measurementId: String(o.measurementId || ''),
+            isDefault: Boolean(o.isDefault || k === DEFAULT_DEPOT_ID),
+            isActive: o.isDefault || k === DEFAULT_DEPOT_ID ? true : o.isActive !== false,
+            createdAt: Number(o.createdAt || 0),
+            updatedAt: Number(o.updatedAt || 0),
+          });
+        });
+        if (!list.some(d => d.isDefault || d.id === DEFAULT_DEPOT_ID)) {
+          list.unshift({ ...DEFAULT_DEPOT });
+        }
+        list.sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+        state.depots = list;
+        return list;
+      } catch {
+        if (!state.depots.length) state.depots = [{ ...DEFAULT_DEPOT }];
+        return state.depots;
       }
     }
     async function rtdbGet(path, ms = 8000) {
@@ -940,7 +1188,13 @@
 
     // ---- Session & Auth (No hardcoded admin password, no plaintext passwords in storage) ----
     function saveSession(u) {
-      const safeProfile = { key: u.key, userId: u.userId, name: u.name, phone: u.phone || '', depot: u.depot || 'Kushtia', username: u.username || '', email: u.email || '', role: u.role || 'user', photoUrl: u.photoUrl || '' };
+      const safeProfile = {
+        key: u.key, userId: u.userId, name: u.name, phone: u.phone || '',
+        depot: u.depot || (u.role === 'systemadmin' ? 'ALL' : 'Kushtia'),
+        depotId: u.depotId || '',
+        username: u.username || '', email: u.email || '',
+        role: u.role || 'user', photoUrl: u.photoUrl || ''
+      };
       sessionStorage.setItem('monico_session', JSON.stringify(safeProfile));
       state.currentUser = safeProfile;
     }
@@ -975,22 +1229,20 @@
       }
     }
     async function fetchUsersMap() {
-      // 1. Fast REST call with timeout (never hangs in Electron EXE)
       try {
-        const json = await fetchJsonWithTimeout(`${RTDB_URL}/Users.json`, 7000);
+        const json = await masterGet('Users', 7000);
         return json && typeof json === 'object' ? json : {};
       } catch (restErr) {
-        // 2. Bounded RTDB SDK fallback if available
-        if (db) {
+        if (masterDb) {
           try {
-            const snap = await withTimeout(db.ref('Users').once('value'), 6000, 'Firebase connection timed out');
+            const snap = await withTimeout(masterDb.ref('Users').once('value'), 6000, 'Firebase connection timed out');
             return snap.val() || {};
           } catch {}
         }
         throw restErr;
       }
     }
-    function findUserInMap(all, query) {
+    function findUserInMap(all, query, fallbackDepot = null) {
       const q = String(query || '').trim().toLowerCase();
       if (!q) return null;
       for (const [k, v] of Object.entries(all || {})) {
@@ -998,10 +1250,60 @@
         if (
           String(v.userId || '').trim().toLowerCase() === q ||
           String(v.username || '').trim().toLowerCase() === q ||
+          String(v.email || '').trim().toLowerCase() === q ||
           String(k).trim().toLowerCase() === q
         ) {
-          return { key: k, ...v };
+          const out = { key: k, ...v };
+          if (!out.depotId && fallbackDepot) {
+            out.depotId = fallbackDepot.id;
+            if (!out.depot) out.depot = fallbackDepot.name;
+          }
+          return out;
         }
+      }
+      return null;
+    }
+    async function findUserCrossDepot(rawQuery) {
+      const q = String(rawQuery || '').trim();
+      if (!q) return null;
+      // 1. Master Users (includes default Kushtia & KS if saved)
+      try {
+        const mUsers = await fetchUsersMap();
+        const hit1 = findUserInMap(mUsers, q, DEFAULT_DEPOT);
+        if (hit1) return hit1;
+      } catch {}
+      // 2. Master UserDirectory index (cross-depot accounts)
+      try {
+        const dirUsers = await masterGet('UserDirectory', 6000);
+        const hit2 = findUserInMap(dirUsers, q, null);
+        if (hit2) return hit2;
+      } catch {}
+      // 3. Each active non-default depot's own Users node
+      try {
+        const depots = await fetchDepotsList();
+        for (const d of depots.filter(x => x.isActive !== false && !isDefaultDepot(x))) {
+          try {
+            const dUsers = await rtdbGetAt(d.databaseUrl, 'Users', 5000);
+            const hit3 = findUserInMap(dUsers, q, d);
+            if (hit3) return hit3;
+          } catch {}
+        }
+      } catch {}
+      // 4. Bootstrap System Admin KS (salted SHA-256 hash only)
+      const low = q.toLowerCase();
+      if (low === SYSTEM_ADMIN_ID.toLowerCase() || low === SYSTEM_ADMIN_KEY.toLowerCase()) {
+        return {
+          key: SYSTEM_ADMIN_KEY,
+          userId: SYSTEM_ADMIN_ID,
+          username: SYSTEM_ADMIN_ID,
+          name: SYSTEM_ADMIN_NAME,
+          depot: 'ALL',
+          depotId: '',
+          role: 'systemadmin',
+          passwordHash: SYSTEM_ADMIN_PASSWORD_HASH,
+          isActive: true,
+          _bootstrap: true,
+        };
       }
       return null;
     }
@@ -1016,13 +1318,13 @@
       status.textContent = 'Searching user...';
       lookupTimer = setTimeout(async () => {
         try {
-          const all = await fetchUsersMap();
-          const hit = findUserInMap(all, val);
+          const hit = await findUserCrossDepot(val);
           if (hit) {
             state.lookupUser = hit;
             status.style.color = '#059669';
             status.style.fontWeight = '600';
-            status.textContent = `Found: ${hit.name} (${String(hit.role || 'user').toUpperCase()})`;
+            const depLbl = hit.role === 'systemadmin' ? 'All Depots' : `${hit.depot || 'Assigned'} Depot`;
+            status.textContent = `Found: ${hit.name} (${String(hit.role || 'user').toUpperCase()} • ${depLbl})`;
           } else {
             status.style.color = '#DC2626';
             status.style.fontWeight = '600';
@@ -1051,12 +1353,11 @@
           String(u.username || '').trim().toLowerCase() !== rawId.toLowerCase() &&
           String(u.key || '').trim().toLowerCase() !== rawId.toLowerCase()
         )) {
-          const all = await fetchUsersMap();
-          u = findUserInMap(all, rawId);
+          u = await findUserCrossDepot(rawId);
           state.lookupUser = u;
         }
         if (!u) {
-          errEl.textContent = `User "${rawId}" not found in Firebase Users.`;
+          errEl.textContent = `User "${rawId}" not found.`;
           return;
         }
         if (u.isActive === false) {
@@ -1069,10 +1370,29 @@
         const okHash = storedHash && safeEqual(storedHash, hashed);
         const okLegacy = storedLegacy && safeEqual(storedLegacy, pass);
         if (okHash || okLegacy) {
-          // Non-blocking background migration so Sign In never hangs
-          if (!storedHash && storedLegacy && db) {
+          if (u._bootstrap && u.key === SYSTEM_ADMIN_KEY && u.role === 'systemadmin') {
             setTimeout(() => {
-              try { db.ref('Users/' + u.key).update({ passwordHash: hashed }).catch(() => {}); } catch {}
+              masterGet('Users/' + SYSTEM_ADMIN_KEY, 5000).then(ex => {
+                if (!ex) {
+                  masterSet('Users/' + SYSTEM_ADMIN_KEY, {
+                    userId: SYSTEM_ADMIN_ID,
+                    username: SYSTEM_ADMIN_ID,
+                    name: SYSTEM_ADMIN_NAME,
+                    role: 'systemadmin',
+                    depot: 'ALL',
+                    depotId: '',
+                    passwordHash: SYSTEM_ADMIN_PASSWORD_HASH,
+                    isActive: true,
+                  }).catch(() => {});
+                }
+              }).catch(() => {});
+            }, 200);
+          } else if (!storedHash && storedLegacy && masterDb) {
+            setTimeout(() => {
+              try {
+                const targetDepot = resolveDepotForUser(u, state.depots);
+                rtdbUpdateAt(targetDepot.databaseUrl, 'Users/' + u.key, { passwordHash: hashed }).catch(() => {});
+              } catch {}
             }, 200);
           }
           saveSession(u);
@@ -1093,7 +1413,13 @@
         try { db.ref('OnlineUsers/' + state.currentUser.key).remove().catch(() => {}); } catch {}
       }
       sessionStorage.removeItem('monico_session');
+      RTDB_URL = MASTER_RTDB_URL;
+      db = masterDb;
+      clearDepotDataState();
+      state.activeDepotId = DEFAULT_DEPOT_ID;
+      state.depotUserFilterId = DEFAULT_DEPOT_ID;
       state.currentUser = null;
+      document.getElementById('depotSwitchWrap')?.classList.add('hidden');
       document.getElementById('appView').classList.add('hidden');
       document.getElementById('authView').classList.remove('hidden');
     }
@@ -1112,15 +1438,24 @@
       const con = document.getElementById('cpCon').value;
       if (!np || np !== con) { toast('New passwords must match', true); return; }
       try {
-        const u = await rtdbGet('Users/' + state.currentUser.key);
-        if (!u) { toast('User missing', true); return; }
+        const isSys = state.currentUser.role === 'systemadmin' || state.currentUser.key === SYSTEM_ADMIN_KEY;
+        const u = isSys ? await masterGet('Users/' + state.currentUser.key) : await rtdbGet('Users/' + state.currentUser.key);
         const curHash = await sha256Hex(cur);
-        const okHash = u.passwordHash && safeEqual(u.passwordHash, curHash);
-        const okLegacy = u.password && safeEqual(u.password, cur);
+        const storedHash = u?.passwordHash || (isSys ? SYSTEM_ADMIN_PASSWORD_HASH : '');
+        const storedLegacy = u?.password || '';
+        const okHash = storedHash && safeEqual(storedHash, curHash);
+        const okLegacy = storedLegacy && safeEqual(storedLegacy, cur);
         if (!okHash && !okLegacy) {
           toast('Current password is incorrect', true); return;
         }
-        await rtdbUpdate('Users/' + state.currentUser.key, { passwordHash: await sha256Hex(np), password: null });
+        const patch = { passwordHash: await sha256Hex(np), password: null };
+        if (isSys) {
+          await masterUpdate('Users/' + state.currentUser.key, patch);
+        } else {
+          await rtdbUpdate('Users/' + state.currentUser.key, patch);
+          masterUpdate('UserDirectory/' + state.currentUser.key, patch).catch(() => {});
+          if (isDefaultDepot(getActiveDepot())) masterUpdate('Users/' + state.currentUser.key, patch).catch(() => {});
+        }
         closeModal();
         toast('Password updated');
       } catch (e) {
@@ -1155,16 +1490,79 @@
       activeSyncPromise = null;
     }
 
-    function enterApp() {
+    function syncTopbarDepotUi() {
+      const u = state.currentUser;
+      if (!u) return;
+      const active = getActiveDepot();
+      const subEl = document.getElementById('topRoleSubtitle');
+      if (subEl) subEl.textContent = `${active.name} Depot • ${String(u.role || 'user').toUpperCase()}`;
+      const wrap = document.getElementById('depotSwitchWrap');
+      const sel = document.getElementById('depotSwitchSelect');
+      if (wrap && sel) {
+        const isSys = u.role === 'systemadmin';
+        wrap.classList.toggle('hidden', !isSys);
+        if (isSys) {
+          sel.innerHTML = state.depots.filter(d => d.isActive !== false).map(d =>
+            `<option value="${esc(d.id)}" ${d.id === active.id ? 'selected' : ''}>${esc(d.name)} (${esc(d.code)})</option>`
+          ).join('');
+        }
+      }
+    }
+
+    async function switchActiveDepot(depotId, opts = {}) {
+      const u = state.currentUser;
+      if (!u) return;
+      if (!opts.bypassGuard && u.role !== 'systemadmin') {
+        toast('Only System Admin can switch depots', true);
+        return;
+      }
+      const target = state.depots.find(d => d.id === depotId) || state.depots.find(d => d.isDefault) || DEFAULT_DEPOT;
+      if (db && u.key) {
+        try { db.ref('OnlineUsers/' + u.key).remove().catch(() => {}); } catch {}
+      }
+      detachListeners();
+      rtdbConnected = false;
+      lastSyncAt = 0;
+      clearDepotDataState();
+      state.activeDepotId = target.id;
+      state.depotUserFilterId = target.id;
+      RTDB_URL = normalizeDbUrl(target.databaseUrl || MASTER_RTDB_URL);
+      db = getDbForDepot(target);
+      if (u.role === 'systemadmin') {
+        try { localStorage.setItem('monico_active_depot_id', target.id); } catch {}
+      }
+      syncTopbarDepotUi();
+      if (db) {
+        try {
+          if (typeof db.goOnline === 'function') db.goOnline();
+          db.ref('OnlineUsers/' + u.key).set({ name: u.name, role: u.role, lastOnline: Date.now() }).catch(() => {});
+          db.ref('OnlineUsers/' + u.key).onDisconnect().remove();
+        } catch {}
+        attachListeners();
+      }
+      render();
+      await refreshAll({ silent: Boolean(opts.silent) });
+      loadUsersForDepot(target.id);
+      if (!opts.silent) toast(`Switched to ${target.name} Depot`);
+    }
+
+    async function enterApp() {
       document.getElementById('authView').classList.add('hidden');
       document.getElementById('appView').classList.remove('hidden');
       const u = state.currentUser;
       document.getElementById('userLabel').textContent = u.name;
-      document.getElementById('topRoleSubtitle').textContent = `Kushtia Depot • ${String(u.role || 'user').toUpperCase()}`;
-      const canOffice = u.role === 'admin' || u.role === 'superadmin';
+      const canOffice = u.role === 'admin' || u.role === 'superadmin' || u.role === 'systemadmin';
       document.getElementById('suiteSwitch').classList.toggle('hidden', !canOffice);
       state.suite = 'delivery';
       state.tab = 'delivery_dashboard';
+      clearDepotDataState();
+      const depots = await fetchDepotsList();
+      const target = resolveDepotForUser(u, depots);
+      state.activeDepotId = target.id;
+      state.depotUserFilterId = target.id;
+      RTDB_URL = normalizeDbUrl(target.databaseUrl || MASTER_RTDB_URL);
+      db = getDbForDepot(target);
+      syncTopbarDepotUi();
       if (db) {
         try {
           if (typeof db.goOnline === 'function') db.goOnline();
@@ -1175,6 +1573,7 @@
       }
       render();
       refreshAll({ silent: true });
+      loadUsersForDepot(target.id);
       if (canOffice) seedModuleDefaults().then(() => preloadViaRest({ skipIfEditing: true }));
       ensureHolidays(new Date().getFullYear()).then(() => { if (!isEditingFormInMain()) render(); });
       if (realtimePollTimer) clearInterval(realtimePollTimer);
@@ -1535,7 +1934,8 @@
           ['delivery_approved', 'Approved History'],
           ['delivery_summary', 'Bill Summary'],
           ['delivery_topsheet', 'Top Sheet'],
-          ['settings', 'Backup / Settings'],
+          ['depot_setting', 'Setting'],
+          ['settings', 'Backup'],
         ];
       }
       return [
@@ -1547,7 +1947,8 @@
         ['delivery_summary', 'Bill Summary'],
         ['delivery_topsheet', 'Top Sheet'],
         ['users', 'Users'],
-        ['settings', 'Backup / Settings'],
+        ['depot_setting', 'Setting'],
+        ['settings', 'Backup'],
       ];
     }
     function switchSuite(s) {
@@ -1592,6 +1993,7 @@
         case 'delivery_summary': main.innerHTML = viewSummary(); break;
         case 'delivery_topsheet': main.innerHTML = viewTopSheet(); break;
         case 'users': main.innerHTML = viewUsers(); break;
+        case 'depot_setting': main.innerHTML = viewDepotSetting(); break;
         case 'settings': main.innerHTML = viewSettings(); break;
         case 'office_dashboard': main.innerHTML = viewOfficeDashboard(); break;
         case 'office_lunch': main.innerHTML = viewOfficeLunch(); break;
@@ -1693,7 +2095,7 @@
             <div class="toolbar"><h3>Online</h3><span class="pill pill-green">${online.length}</span></div>
             ${online.length ? online.map(u => `
               <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #F1F5F9;">
-                <div><strong>${esc(u.name)}</strong> <span class="pill pill-indigo">${esc(u.role === 'superadmin' ? 'RSM' : u.role === 'admin' ? 'DIC' : 'DA')}</span></div>
+                <div><strong>${esc(u.name)}</strong> <span class="pill pill-indigo">${esc(u.role === 'systemadmin' ? 'SYS' : u.role === 'superadmin' ? 'RSM' : u.role === 'admin' ? 'DIC' : 'DA')}</span></div>
                 <div style="font-size:11px;color:#64748B;text-align:right;">${esc(u.location || '')} ${u.ip ? '• ' + esc(u.ip) : ''}</div>
               </div>`).join('') : '<div style="color:#64748B;">No users online</div>'}
           </div>
@@ -1811,7 +2213,7 @@
           <div class="toolbar"><h3>Online Users</h3><span class="pill pill-green">${online.length}</span></div>
           ${online.length ? online.map(u => `
             <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #F1F5F9;">
-              <div><strong>${esc(u.name)}</strong> <span class="pill pill-indigo">${esc(u.role === 'superadmin' ? 'RSM' : u.role === 'admin' ? 'DIC' : 'DA')}</span></div>
+              <div><strong>${esc(u.name)}</strong> <span class="pill pill-indigo">${esc(u.role === 'systemadmin' ? 'SYS' : u.role === 'superadmin' ? 'RSM' : u.role === 'admin' ? 'DIC' : 'DA')}</span></div>
               <div style="font-size:11px;color:#64748B;text-align:right;">${esc(u.location || 'Online')} ${u.ip ? '• ' + esc(u.ip) : ''}</div>
             </div>`).join('') : '<div style="color:#64748B;">No users online</div>'}
         </div>
@@ -2259,6 +2661,7 @@
         const payDisplay = ded > 0 ? `<span style="color:#DC2626;text-decoration:line-through;margin-right:4px;">${origAmt.toFixed(2)}</span><span style="color:#059669;font-weight:700;">${payAmt.toFixed(2)}</span>` : payAmt.toFixed(2);
         const stBadge = b.status === 'green' ? '<span class="pill pill-green">APPROVED</span>' : (b.status === 'orange' ? '<span class="pill pill-orange">CHECKED</span>' : '<span class="pill pill-red">PENDING</span>');
         let acts = `<button class="btn btn-primary btn-sm" onclick="printDelivery('${esc(b.id)}')">Print</button>`;
+        const isSuperOrSys = role === 'superadmin' || role === 'systemadmin';
         if (approvedOnly) {
           acts += ` <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button> <button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>`;
         } else if (role === 'admin') {
@@ -2274,17 +2677,18 @@
           <td class="r mono">${sales.toFixed(2)}</td>
           <td class="r mono">${origAmt.toFixed(2)}</td>
           <td class="r mono">${userPct}%</td>
-          ${approvedOnly || role === 'superadmin' ? `<td class="r mono">${payDisplay}</td><td class="r mono">${payPct}%</td>` : ''}
+          ${approvedOnly || isSuperOrSys ? `<td class="r mono">${payDisplay}</td><td class="r mono">${payPct}%</td>` : ''}
           <td>${stBadge}</td>
           <td class="no-print"><div class="row-actions">${acts}</div></td>
         </tr>`;
       }).join('');
 
-      const colCount = role === 'user' ? 6 : (approvedOnly || role === 'superadmin' ? 11 : 9);
+      const isSuperOrSys = role === 'superadmin' || role === 'systemadmin';
+      const colCount = role === 'user' ? 6 : (approvedOnly || isSuperOrSys ? 11 : 9);
       const footHtml = list.length ? (
         role === 'user'
           ? `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hOrig.toFixed(2)}</td><td colspan="2"></td></tr>`
-          : (approvedOnly || role === 'superadmin'
+          : (approvedOnly || isSuperOrSys
             ? `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hIou.toFixed(2)}</td><td class="r mono">${hSales.toFixed(2)}</td><td class="r mono">${hOrig.toFixed(2)}</td><td></td><td class="r mono">${hPay.toFixed(2)}</td><td colspan="3"></td></tr>`
             : `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hIou.toFixed(2)}</td><td class="r mono">${hSales.toFixed(2)}</td><td class="r mono">${hOrig.toFixed(2)}</td><td colspan="3"></td></tr>`)
       ) : '';
@@ -2308,7 +2712,7 @@
       <div class="card">
         <div class="toolbar">
           <div>
-            <h3 style="margin:0;">${approvedOnly ? 'Approved Bills History' : (role === 'superadmin' ? 'Checked Bills (Approval Queue)' : 'Pending & Checked Bills')} (${list.length})</h3>
+            <h3 style="margin:0;">${approvedOnly ? 'Approved Bills History' : (isSuperOrSys ? 'Checked Bills (Approval Queue)' : 'Pending & Checked Bills')} (${list.length})</h3>
             ${approvedOnly ? '<small style="color:#059669;">Edit = IOU stays used, deduction editable • Delete = IOU becomes active</small>' : ''}
           </div>
           ${approvedOnly && list.length ? `<div style="display:flex;gap:6px;align-items:center;">
@@ -2321,7 +2725,7 @@
             <th>Date</th><th>DA</th><th>Route</th>
             ${role === 'user'
               ? '<th class="r">Amount</th><th>Status</th><th class="no-print">Action</th>'
-              : `<th class="r">IOU</th><th class="r">TP Sales</th><th class="r">User Bill</th><th class="r">User %</th>${approvedOnly || role === 'superadmin' ? '<th class="r">Payable</th><th class="r">Payable %</th>' : ''}<th>Status</th><th class="no-print">Action</th>`}
+              : `<th class="r">IOU</th><th class="r">TP Sales</th><th class="r">User Bill</th><th class="r">User %</th>${approvedOnly || isSuperOrSys ? '<th class="r">Payable</th><th class="r">Payable %</th>' : ''}<th>Status</th><th class="no-print">Action</th>`}
           </tr></thead>
           <tbody>${rowsHtml || `<tr><td colspan="${colCount}" class="c" style="color:#64748B;">No records found for ${esc(monthLabel(state.globalMonth))}.</td></tr>`}</tbody>
           ${footHtml ? `<tfoot style="background:#D1FAE5;font-weight:700;">${footHtml}</tfoot>` : ''}
@@ -2395,7 +2799,7 @@
       });
       const remarks = document.getElementById('cutRemarks')?.value || '';
       const patch = { expenses: newExps, originalAmount: origAmt, deduction: totalDed, totalAmount: totalNet, status: 'orange', remarks };
-      if (state.currentUser.role === 'superadmin') patch.recheckedBy = state.currentUser.name;
+      if (state.currentUser.role === 'superadmin' || state.currentUser.role === 'systemadmin') patch.recheckedBy = state.currentUser.name;
       else patch.checkedBy = state.currentUser.name;
       try {
         await rtdbUpdate(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`, patch);
@@ -2933,8 +3337,9 @@
     function viewUsers() {
       const ek = state.editingUserKey;
       const eu = ek ? state.users[ek] : null;
-      const rows = Object.entries(state.users).map(([k, u]) => `<tr>
-        <td>${esc(u.userId || k)}</td><td><strong>${esc(u.name)}</strong>${u.isActive === false ? ' <small style="color:#DC2626;">(Inactive)</small>' : ''}</td><td>${esc(u.phone || '-')}</td><td>${esc(u.depot || 'Kushtia')}</td>
+      const activeDep = getActiveDepot();
+      const rows = Object.entries(state.users).filter(([k]) => k !== SYSTEM_ADMIN_KEY).map(([k, u]) => `<tr>
+        <td>${esc(u.userId || k)}</td><td><strong>${esc(u.name)}</strong>${u.isActive === false ? ' <small style="color:#DC2626;">(Inactive)</small>' : ''}</td><td>${esc(u.phone || '-')}</td><td>${esc(u.depot || activeDep.name)}</td>
         <td><span class="pill pill-indigo">${esc((u.role || 'user').toUpperCase())}</span></td>
         <td><span class="pill ${u.isActive !== false ? 'pill-green' : 'pill-red'}">${u.isActive !== false ? 'Active' : 'Deactivated'}</span></td>
         <td><div class="row-actions">
@@ -2945,14 +3350,14 @@
       </tr>`).join('');
       return `<div class="card">
         <div class="toolbar">
-          <h3>${eu ? 'Edit User Record' : 'New User Record'}</h3>
+          <h3>${eu ? 'Edit User Record' : 'New User Record'} — ${esc(activeDep.name)} Depot</h3>
           ${eu ? `<button class="btn btn-outline btn-sm" onclick="state.editingUserKey=null;render();">Cancel Edit</button>` : ''}
         </div>
         <div class="grid">
           <div><label>ID *</label><input id="uId" value="${esc(eu?.userId || '')}" placeholder="DA-002" /></div>
           <div><label>Full Name *</label><input id="uName" value="${esc(eu?.name || '')}" /></div>
           <div><label>Phone</label><input id="uPhone" value="${esc(eu?.phone || '')}" /></div>
-          <div><label>Depot</label><input id="uDepot" value="${esc(eu?.depot || 'Kushtia')}" /></div>
+          <div><label>Depot</label><input id="uDepot" value="${esc(eu?.depot || activeDep.name)}" readonly /></div>
           <div><label>Username</label><input id="uUsername" value="${esc(eu?.username || '')}" placeholder="Login ID" /></div>
           <div><label>Role</label><select id="uRole">
             <option value="user" ${(eu?.role || 'user') === 'user' ? 'selected' : ''}>DA (user)</option>
@@ -2963,7 +3368,7 @@
         </div>
         <button class="btn btn-teal" onclick="createOrUpdateUser()">${eu ? 'Update Record' : 'Save Record'}</button>
       </div>
-      <div class="card"><h3>User List</h3><div class="table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Depot</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+      <div class="card"><h3>User List (${esc(activeDep.name)})</h3><div class="table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Depot</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
     }
     function editUserRecord(k) { state.editingUserKey = k; render(); }
     async function createOrUpdateUser() {
@@ -2972,41 +3377,506 @@
       const username = document.getElementById('uUsername').value.trim() || uid;
       const pass = document.getElementById('uPass').value;
       const ek = state.editingUserKey;
+      const role = document.getElementById('uRole').value;
+      if (role === 'systemadmin') { toast('Cannot assign System Admin role', true); return; }
       if (!uid || !name || (!ek && !pass)) { toast('Fill ID, Name, and Password', true); return; }
+      const dep = getActiveDepot();
       const key = ek || sanitizeKey(uid);
       const userObj = {
         userId: uid, name, phone: document.getElementById('uPhone').value.trim(),
-        depot: document.getElementById('uDepot').value.trim() || 'Kushtia',
-        username, role: document.getElementById('uRole').value,
+        depot: dep.name, depotId: dep.id,
+        username, role,
         isActive: ek ? (state.users[ek]?.isActive !== false) : true,
       };
       if (pass) userObj.passwordHash = await sha256Hex(pass);
       try {
         if (ek) await rtdbUpdate('Users/' + key, userObj);
         else await rtdbSet('Users/' + key, userObj);
+        if (ek) masterUpdate('UserDirectory/' + key, userObj).catch(() => {});
+        else masterSet('UserDirectory/' + key, userObj).catch(() => {});
+        if (isDefaultDepot(dep)) {
+          if (ek) masterUpdate('Users/' + key, userObj).catch(() => {});
+          else masterSet('Users/' + key, userObj).catch(() => {});
+        }
         state.users[key] = { ...(state.users[key] || {}), ...userObj };
+        if (state.depotUserFilterId === dep.id) state.depotUsersMap[key] = state.users[key];
         state.editingUserKey = null;
         render();
         toast(ek ? 'User updated' : 'User created');
       } catch (e) { toast('User save failed: ' + cleanErr(e), true); }
     }
     async function toggleUserActive(k, active) {
+      if (k === SYSTEM_ADMIN_KEY) { toast('System Admin cannot be modified here', true); return; }
       try {
+        const dep = getActiveDepot();
         await rtdbUpdate('Users/' + k, { isActive: active });
+        masterUpdate('UserDirectory/' + k, { isActive: active }).catch(() => {});
+        if (isDefaultDepot(dep)) masterUpdate('Users/' + k, { isActive: active }).catch(() => {});
         if (state.users[k]) state.users[k].isActive = active;
+        if (state.depotUsersMap[k]) state.depotUsersMap[k].isActive = active;
         render();
         toast(active ? 'User activated' : 'User deactivated');
       } catch (e) { toast('Status update failed: ' + cleanErr(e), true); }
     }
     async function deleteUserRecord(k) {
+      if (k === SYSTEM_ADMIN_KEY) { toast('System Admin cannot be deleted', true); return; }
       if (!confirm('Permanently delete this user?')) return;
       try {
+        const dep = getActiveDepot();
         await rtdbRemove('Users/' + k);
+        masterRemove('UserDirectory/' + k).catch(() => {});
+        if (isDefaultDepot(dep)) masterRemove('Users/' + k).catch(() => {});
         delete state.users[k];
+        delete state.depotUsersMap[k];
         if (state.editingUserKey === k) state.editingUserKey = null;
         render();
         toast('User deleted');
       } catch (e) { toast('Delete failed: ' + cleanErr(e), true); }
+    }
+
+    // ---- SETTING TAB: DEPOT MANAGEMENT & DEPOT-WISE USERS ----
+    async function loadUsersForDepot(depotId) {
+      const target = state.depots.find(d => d.id === depotId) || getActiveDepot();
+      try {
+        const raw = await rtdbGetAt(target.databaseUrl, 'Users', 7000);
+        const filtered = {};
+        Object.entries(raw && typeof raw === 'object' ? raw : {}).forEach(([k, u]) => {
+          if (k === SYSTEM_ADMIN_KEY || !u || typeof u !== 'object') return;
+          filtered[k] = { ...u, depotId: u.depotId || target.id, depot: u.depot || target.name };
+        });
+        if (state.depotUserFilterId === target.id) {
+          state.depotUsersMap = filtered;
+          if (!isEditingFormInMain() && state.tab === 'depot_setting') render();
+        }
+      } catch {}
+    }
+    function selectDepotUserFilter(depotId) {
+      const isSys = state.currentUser?.role === 'systemadmin';
+      const targetId = isSys ? depotId : state.activeDepotId;
+      state.depotUserFilterId = targetId;
+      state.depotUsersMap = {};
+      state.editingDepotUserKey = null;
+      render();
+      loadUsersForDepot(targetId);
+    }
+    function editDepotConfig(id) {
+      state.editingDepotId = id;
+      state.depotTestMsg = '';
+      state.depotTestOk = null;
+      render();
+    }
+    function cancelDepotEdit() {
+      state.editingDepotId = null;
+      state.depotTestMsg = '';
+      state.depotTestOk = null;
+      render();
+    }
+    async function testDepotDbUrl(rawUrl) {
+      const url = normalizeDbUrl(rawUrl !== undefined ? rawUrl : (document.getElementById('dsUrl')?.value || ''));
+      if (!isValidRtdbUrl(url)) {
+        state.depotTestMsg = 'Invalid URL. Must be https://*.firebasedatabase.app or https://*.firebaseio.com';
+        state.depotTestOk = false;
+        render();
+        return;
+      }
+      state.depotTestMsg = 'Testing connection...';
+      state.depotTestOk = null;
+      render();
+      try {
+        await rtdbGetAt(url, 'Users', 7000);
+        state.depotTestMsg = 'Connected successfully';
+        state.depotTestOk = true;
+      } catch (e) {
+        state.depotTestMsg = 'Connection failed: ' + cleanErr(e);
+        state.depotTestOk = false;
+      }
+      render();
+    }
+    function parseFirebaseConfigText(rawText) {
+      const text = String(rawText || '').trim().replace(/^\uFEFF/, '');
+      if (!text) throw new Error('Empty config file or text');
+      let json = null;
+      try { json = JSON.parse(text); } catch {}
+      if (json && typeof json === 'object') {
+        if (json.project_info && typeof json.project_info === 'object') {
+          const pi = json.project_info;
+          const firstClient = Array.isArray(json.client) && json.client.length ? json.client[0] : null;
+          const apiKey = firstClient?.api_key?.[0]?.current_key || '';
+          const appId = firstClient?.client_info?.mobilesdk_app_id || '';
+          const measurementId = firstClient?.services?.analytics_service?.analytics_property?.tracking_id || json.measurementId || '';
+          const projectId = String(pi.project_id || '').trim();
+          const out = {
+            apiKey: String(apiKey).trim(),
+            authDomain: projectId ? `${projectId}.firebaseapp.com` : '',
+            databaseUrl: normalizeDbUrl(pi.firebase_url || ''),
+            projectId,
+            storageBucket: String(pi.storage_bucket || '').trim(),
+            messagingSenderId: String(pi.project_number || '').trim(),
+            appId: String(appId).trim(),
+            measurementId: String(measurementId).trim(),
+            sourceType: 'google-services.json',
+          };
+          if (!out.apiKey && !out.projectId && !out.databaseUrl && !out.appId) {
+            throw new Error('No Firebase fields found in google-services.json');
+          }
+          return out;
+        }
+        const out = {
+          apiKey: String(json.apiKey || json.api_key || '').trim(),
+          authDomain: String(json.authDomain || json.auth_domain || '').trim(),
+          databaseUrl: normalizeDbUrl(json.databaseURL || json.databaseUrl || json.firebase_url || ''),
+          projectId: String(json.projectId || json.project_id || '').trim(),
+          storageBucket: String(json.storageBucket || json.storage_bucket || '').trim(),
+          messagingSenderId: String(json.messagingSenderId || json.project_number || '').trim(),
+          appId: String(json.appId || json.mobilesdk_app_id || '').trim(),
+          measurementId: String(json.measurementId || json.measurement_id || '').trim(),
+          sourceType: 'Firebase JSON',
+        };
+        if (out.apiKey || out.projectId || out.databaseUrl || out.appId) return out;
+      }
+      const grab = (...keys) => {
+        for (const k of keys) {
+          const re = new RegExp(`["']?${k}["']?\\s*[:=]\\s*["']?([^"',}\\r\\n]+)["']?`, 'i');
+          const m = text.match(re);
+          if (m && m[1]) {
+            const v = m[1].trim().replace(/[,;]+$/, '');
+            if (v) return v;
+          }
+        }
+        return '';
+      };
+      const projectId = grab('projectId', 'project_id');
+      const out = {
+        apiKey: grab('apiKey', 'api_key', 'current_key'),
+        authDomain: grab('authDomain', 'auth_domain') || (projectId ? `${projectId}.firebaseapp.com` : ''),
+        databaseUrl: normalizeDbUrl(grab('databaseURL', 'databaseUrl', 'firebase_url')),
+        projectId,
+        storageBucket: grab('storageBucket', 'storage_bucket'),
+        messagingSenderId: grab('messagingSenderId', 'project_number'),
+        appId: grab('appId', 'mobilesdk_app_id'),
+        measurementId: grab('measurementId', 'measurement_id', 'tracking_id'),
+        sourceType: 'Firebase Config Snippet',
+      };
+      if (!out.apiKey && !out.projectId && !out.databaseUrl && !out.appId) {
+        throw new Error('Could not find Firebase config fields. Import google-services.json or paste a valid Firebase config.');
+      }
+      return out;
+    }
+    function applyImportedFirebaseConfig(rawText) {
+      try {
+        const cfg = parseFirebaseConfigText(rawText);
+        const setVal = (id, v) => {
+          const el = document.getElementById(id);
+          if (el && v) el.value = v;
+        };
+        setVal('dsApiKey', cfg.apiKey);
+        setVal('dsAuthDomain', cfg.authDomain);
+        setVal('dsUrl', cfg.databaseUrl);
+        setVal('dsProjectId', cfg.projectId);
+        setVal('dsStorageBucket', cfg.storageBucket);
+        setVal('dsMessagingSenderId', cfg.messagingSenderId);
+        setVal('dsAppId', cfg.appId);
+        setVal('dsMeasurementId', cfg.measurementId);
+        state.depotTestMsg = cfg.databaseUrl
+          ? `Imported from ${cfg.sourceType}`
+          : `Imported from ${cfg.sourceType}. Please enter Database URL.`;
+        state.depotTestOk = Boolean(cfg.databaseUrl);
+        toast(state.depotTestMsg, !cfg.databaseUrl);
+      } catch (e) {
+        state.depotTestMsg = 'Import failed: ' + cleanErr(e);
+        state.depotTestOk = false;
+        toast(state.depotTestMsg, true);
+      }
+    }
+    function triggerGoogleServicesImport() {
+      const inp = document.getElementById('dsGoogleServicesFile');
+      if (inp) { inp.value = ''; inp.click(); }
+    }
+    function onGoogleServicesFileSelected(ev) {
+      const file = ev?.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => applyImportedFirebaseConfig(String(reader.result || ''));
+      reader.onerror = () => toast('Failed to read JSON file', true);
+      reader.readAsText(file);
+    }
+    function promptPasteFirebaseConfig() {
+      const raw = prompt('Paste google-services.json or Firebase config (apiKey, authDomain, databaseURL, projectId, storageBucket, messagingSenderId, appId, measurementId):');
+      if (raw && raw.trim()) applyImportedFirebaseConfig(raw);
+    }
+    async function saveDepotConfig() {
+      if (state.currentUser?.role !== 'systemadmin') {
+        toast('Only System Admin (KS) can manage depot databases', true);
+        return;
+      }
+      const code = (document.getElementById('dsCode')?.value || '').trim().toUpperCase();
+      const name = (document.getElementById('dsName')?.value || '').trim();
+      const address = (document.getElementById('dsAddress')?.value || '').trim();
+      const apiKey = (document.getElementById('dsApiKey')?.value || '').trim();
+      const authDomain = (document.getElementById('dsAuthDomain')?.value || '').trim();
+      const rawUrl = (document.getElementById('dsUrl')?.value || '').trim();
+      const projectId = (document.getElementById('dsProjectId')?.value || '').trim();
+      const storageBucket = (document.getElementById('dsStorageBucket')?.value || '').trim();
+      const messagingSenderId = (document.getElementById('dsMessagingSenderId')?.value || '').trim();
+      const appId = (document.getElementById('dsAppId')?.value || '').trim();
+      const measurementId = (document.getElementById('dsMeasurementId')?.value || '').trim();
+      const url = normalizeDbUrl(rawUrl);
+      if (!code || !name) { toast('Enter Depot Code and Depot Name', true); return; }
+      if (!isValidRtdbUrl(url)) {
+        toast('Database URL must be https://*.firebasedatabase.app or https://*.firebaseio.com', true);
+        return;
+      }
+      const editId = state.editingDepotId;
+      const existing = editId ? state.depots.find(d => d.id === editId) : null;
+      const id = editId || sanitizeKey(name.toLowerCase().replace(/\s+/g, '_')) || newId('depot');
+      const isDef = Boolean(existing?.isDefault || id === DEFAULT_DEPOT_ID);
+      const isActive = isDef ? true : Boolean(document.getElementById('dsActive')?.checked ?? true);
+      const now = Date.now();
+      const payload = {
+        id, code, name, address,
+        apiKey, authDomain, databaseUrl: url, projectId,
+        storageBucket, messagingSenderId, appId, measurementId,
+        isDefault: isDef, isActive,
+        createdAt: Number(existing?.createdAt || now),
+        updatedAt: now,
+      };
+      try {
+        await masterSet('Depots/' + id, payload);
+        await fetchDepotsList();
+        const wasActive = state.activeDepotId === id;
+        state.editingDepotId = null;
+        state.depotTestMsg = '';
+        state.depotTestOk = null;
+        syncTopbarDepotUi();
+        if (wasActive) {
+          await switchActiveDepot(id, { silent: true });
+        } else {
+          render();
+        }
+        toast(editId ? `Depot "${name}" updated` : `Depot "${name}" added`);
+      } catch (e) {
+        toast('Failed to save depot: ' + cleanErr(e), true);
+      }
+    }
+    async function deleteDepotConfig(id) {
+      if (state.currentUser?.role !== 'systemadmin') {
+        toast('Only System Admin (KS) can delete depots', true);
+        return;
+      }
+      const target = state.depots.find(d => d.id === id);
+      if (!target) return;
+      if (isDefaultDepot(target)) { toast('Default Kushtia depot cannot be deleted', true); return; }
+      if (!confirm(`Remove "${target.name}" (${target.code}) from depot registry?`)) return;
+      try {
+        await masterRemove('Depots/' + id);
+        await fetchDepotsList();
+        if (state.editingDepotId === id) state.editingDepotId = null;
+        if (state.activeDepotId === id) {
+          await switchActiveDepot(DEFAULT_DEPOT_ID, { silent: true });
+        } else {
+          if (state.depotUserFilterId === id) {
+            state.depotUserFilterId = state.activeDepotId;
+            loadUsersForDepot(state.activeDepotId);
+          }
+          syncTopbarDepotUi();
+          render();
+        }
+        toast(`Depot "${target.name}" deleted`);
+      } catch (e) {
+        toast('Failed to delete depot: ' + cleanErr(e), true);
+      }
+    }
+    function editDepotUser(k) { state.editingDepotUserKey = k; render(); }
+    async function saveDepotUser() {
+      const isSys = state.currentUser?.role === 'systemadmin';
+      const targetId = isSys ? state.depotUserFilterId : state.activeDepotId;
+      const target = state.depots.find(d => d.id === targetId) || getActiveDepot();
+      const uid = (document.getElementById('duId')?.value || '').trim();
+      const name = (document.getElementById('duName')?.value || '').trim();
+      const phone = (document.getElementById('duPhone')?.value || '').trim();
+      const username = (document.getElementById('duUsername')?.value || '').trim() || uid;
+      const role = (document.getElementById('duRole')?.value || 'user').trim();
+      const pass = document.getElementById('duPass')?.value || '';
+      const ek = state.editingDepotUserKey;
+      if (role === 'systemadmin') { toast('Cannot assign System Admin role', true); return; }
+      if (!uid || !name || (!ek && !pass)) { toast('Fill User ID, Name, and Password', true); return; }
+      const key = ek || sanitizeKey(uid);
+      const userObj = {
+        userId: uid, name, phone,
+        depot: target.name, depotId: target.id,
+        username, role,
+        isActive: ek ? (state.depotUsersMap[ek]?.isActive !== false) : true,
+      };
+      if (pass) userObj.passwordHash = await sha256Hex(pass);
+      try {
+        if (ek) await rtdbUpdateAt(target.databaseUrl, 'Users/' + key, userObj);
+        else await rtdbSetAt(target.databaseUrl, 'Users/' + key, userObj);
+        if (ek) masterUpdate('UserDirectory/' + key, userObj).catch(() => {});
+        else masterSet('UserDirectory/' + key, userObj).catch(() => {});
+        if (isDefaultDepot(target)) {
+          if (ek) masterUpdate('Users/' + key, userObj).catch(() => {});
+          else masterSet('Users/' + key, userObj).catch(() => {});
+        }
+        state.depotUsersMap[key] = { ...(state.depotUsersMap[key] || {}), ...userObj };
+        if (state.activeDepotId === target.id) state.users[key] = state.depotUsersMap[key];
+        state.editingDepotUserKey = null;
+        render();
+        toast(ek ? `User updated in ${target.name}` : `User created in ${target.name}`);
+      } catch (e) {
+        toast('Failed to save depot user: ' + cleanErr(e), true);
+      }
+    }
+    async function toggleDepotUserActive(k, active) {
+      if (k === SYSTEM_ADMIN_KEY) return;
+      const isSys = state.currentUser?.role === 'systemadmin';
+      const targetId = isSys ? state.depotUserFilterId : state.activeDepotId;
+      const target = state.depots.find(d => d.id === targetId) || getActiveDepot();
+      try {
+        await rtdbUpdateAt(target.databaseUrl, 'Users/' + k, { isActive: active });
+        masterUpdate('UserDirectory/' + k, { isActive: active }).catch(() => {});
+        if (isDefaultDepot(target)) masterUpdate('Users/' + k, { isActive: active }).catch(() => {});
+        if (state.depotUsersMap[k]) state.depotUsersMap[k].isActive = active;
+        if (state.activeDepotId === target.id && state.users[k]) state.users[k].isActive = active;
+        render();
+        toast(active ? 'User activated' : 'User deactivated');
+      } catch (e) { toast('Status update failed: ' + cleanErr(e), true); }
+    }
+    async function deleteDepotUser(k) {
+      if (k === SYSTEM_ADMIN_KEY) return;
+      const isSys = state.currentUser?.role === 'systemadmin';
+      const targetId = isSys ? state.depotUserFilterId : state.activeDepotId;
+      const target = state.depots.find(d => d.id === targetId) || getActiveDepot();
+      if (!confirm(`Delete this user from ${target.name} Depot?`)) return;
+      try {
+        await rtdbRemoveAt(target.databaseUrl, 'Users/' + k);
+        masterRemove('UserDirectory/' + k).catch(() => {});
+        if (isDefaultDepot(target)) masterRemove('Users/' + k).catch(() => {});
+        delete state.depotUsersMap[k];
+        if (state.activeDepotId === target.id) delete state.users[k];
+        if (state.editingDepotUserKey === k) state.editingDepotUserKey = null;
+        render();
+        toast(`User deleted from ${target.name}`);
+      } catch (e) { toast('Delete failed: ' + cleanErr(e), true); }
+    }
+    function viewDepotSetting() {
+      const isSys = state.currentUser?.role === 'systemadmin';
+      const activeDep = getActiveDepot();
+      const ed = state.editingDepotId ? state.depots.find(d => d.id === state.editingDepotId) : null;
+      const selectedDep = isSys
+        ? (state.depots.find(d => d.id === state.depotUserFilterId) || activeDep)
+        : activeDep;
+      const ek = state.editingDepotUserKey;
+      const eu = ek ? state.depotUsersMap[ek] : null;
+      const depotRows = state.depots.map(d => {
+        const isCurrent = d.id === activeDep.id;
+        return `<tr>
+          <td><strong>${esc(d.name)}</strong> (${esc(d.code)})${d.isDefault ? ' <span class="pill pill-indigo">Default</span>' : ''}</td>
+          <td>${esc(d.address || '-')}</td>
+          <td class="mono" style="font-size:11.5px;max-width:260px;word-break:break-all;">${esc(d.databaseUrl)}</td>
+          <td>${isCurrent ? '<span class="pill pill-green">Active DB</span>' : (d.isActive !== false ? '<span class="pill pill-cyan">Ready</span>' : '<span class="pill pill-red">Disabled</span>')}</td>
+          <td><div class="row-actions">
+            ${!isCurrent ? `<button class="btn btn-teal btn-sm" onclick="switchActiveDepot('${esc(d.id)}')">Use</button>` : ''}
+            <button class="btn btn-outline btn-sm" onclick="testDepotDbUrl('${esc(d.databaseUrl)}')">Test</button>
+            <button class="btn btn-warn btn-sm" onclick="editDepotConfig('${esc(d.id)}')">Edit</button>
+            ${!isDefaultDepot(d) ? `<button class="btn btn-danger btn-sm" onclick="deleteDepotConfig('${esc(d.id)}')">Del</button>` : ''}
+          </div></td>
+        </tr>`;
+      }).join('');
+      const testBadge = state.depotTestMsg
+        ? `<span class="pill ${state.depotTestOk === true ? 'pill-green' : state.depotTestOk === false ? 'pill-red' : 'pill-cyan'}">${esc(state.depotTestMsg)}</span>`
+        : '';
+      const depotSection = isSys ? `
+        <div class="card">
+          <div class="toolbar">
+            <h3>${ed ? `Edit Depot Database (${esc(ed.name)})` : 'Depot & Database Management'}</h3>
+            <div class="row-actions">
+              ${testBadge}
+              ${ed ? `<button class="btn btn-outline btn-sm" onclick="cancelDepotEdit()">Cancel Edit</button>` : ''}
+            </div>
+          </div>
+          <p style="font-size:12px;color:#64748B;margin-bottom:10px;">Each depot uses its own isolated Firebase project config. Import <strong>google-services.json</strong> or paste Firebase config to auto-fill all fields.</p>
+          <input id="dsGoogleServicesFile" type="file" accept=".json,application/json" style="display:none;" onchange="onGoogleServicesFileSelected(event)" />
+          <div class="row-actions" style="margin-bottom:12px;">
+            <button class="btn btn-teal btn-sm" type="button" onclick="triggerGoogleServicesImport()">Import google-services.json</button>
+            <button class="btn btn-outline btn-sm" type="button" onclick="promptPasteFirebaseConfig()">Paste Firebase Config</button>
+          </div>
+          <div class="grid">
+            <div><label>Depot Code *</label><input id="dsCode" value="${esc(ed?.code || '')}" placeholder="DK" style="text-transform:uppercase;" /></div>
+            <div><label>Depot Name *</label><input id="dsName" value="${esc(ed?.name || '')}" placeholder="Dhaka" /></div>
+            <div><label>Address</label><input id="dsAddress" value="${esc(ed?.address || '')}" placeholder="Depot address" /></div>
+            <div style="grid-column:span 2;"><label>apiKey</label><input id="dsApiKey" value="${esc(ed?.apiKey || '')}" placeholder="AIza..." /></div>
+            <div><label>authDomain</label><input id="dsAuthDomain" value="${esc(ed?.authDomain || '')}" placeholder="my-depot.firebaseapp.com" /></div>
+            <div style="grid-column:span 2;"><label>databaseURL *</label><input id="dsUrl" value="${esc(ed?.databaseUrl || '')}" placeholder="https://my-depot-default-rtdb.firebaseio.com" /></div>
+            <div><label>projectId</label><input id="dsProjectId" value="${esc(ed?.projectId || '')}" placeholder="my-depot-project" /></div>
+            <div><label>storageBucket</label><input id="dsStorageBucket" value="${esc(ed?.storageBucket || '')}" placeholder="my-depot.firebasestorage.app" /></div>
+            <div><label>messagingSenderId</label><input id="dsMessagingSenderId" value="${esc(ed?.messagingSenderId || '')}" placeholder="123456789012" /></div>
+            <div><label>appId</label><input id="dsAppId" value="${esc(ed?.appId || '')}" placeholder="1:123456:web:abcdef" /></div>
+            <div><label>measurementId</label><input id="dsMeasurementId" value="${esc(ed?.measurementId || '')}" placeholder="G-XXXXXXXXXX" /></div>
+            <div style="display:flex;align-items:end;padding-bottom:6px;">
+              <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+                <input id="dsActive" type="checkbox" style="width:auto;" ${(ed ? ed.isActive !== false : true) ? 'checked' : ''} ${ed && isDefaultDepot(ed) ? 'disabled' : ''} />
+                Active Depot
+              </label>
+            </div>
+          </div>
+          <div class="row-actions">
+            <button class="btn btn-outline" onclick="testDepotDbUrl()">Test Connection</button>
+            <button class="btn btn-primary" onclick="saveDepotConfig()">${ed ? 'Update Depot Database' : 'Add Depot Database'}</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Configured Depot Databases (${state.depots.length})</h3>
+          <div class="table-wrap"><table><thead><tr><th>Depot</th><th>Address</th><th>Firebase RTDB URL</th><th>Status</th><th>Actions</th></tr></thead><tbody>${depotRows}</tbody></table></div>
+        </div>` : `
+        <div class="card" style="border-left:4px solid var(--emerald);">
+          <div class="toolbar"><h3>Assigned Depot: ${esc(activeDep.name)} (${esc(activeDep.code)})</h3><span class="pill pill-green">Isolated Data</span></div>
+          <p style="font-size:13px;color:#475569;">${esc(activeDep.address || 'Depot address not set')}</p>
+          <small style="color:#64748B;">Connected strictly to your assigned depot database. Only System Admin (KS) can add, edit, delete, or switch depot databases.</small>
+        </div>`;
+
+      const userRows = Object.entries(state.depotUsersMap || {}).filter(([k]) => k !== SYSTEM_ADMIN_KEY).map(([k, u]) => `<tr>
+        <td>${esc(u.userId || k)}</td>
+        <td><strong>${esc(u.name || '')}</strong></td>
+        <td>${esc(u.phone || '-')}</td>
+        <td>${esc(u.depot || selectedDep.name)}</td>
+        <td><span class="pill pill-indigo">${esc(String(u.role || 'user').toUpperCase())}</span></td>
+        <td><span class="pill ${u.isActive !== false ? 'pill-green' : 'pill-red'}">${u.isActive !== false ? 'Active' : 'Disabled'}</span></td>
+        <td><div class="row-actions">
+          <button class="btn btn-outline btn-sm" onclick="editDepotUser('${esc(k)}')">Edit</button>
+          <button class="btn btn-warn btn-sm" onclick="toggleDepotUserActive('${esc(k)}', ${u.isActive === false})">${u.isActive === false ? 'Activate' : 'Disable'}</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteDepotUser('${esc(k)}')">Del</button>
+        </div></td>
+      </tr>`).join('');
+
+      const depotSelectHtml = isSys
+        ? `<div style="max-width:300px;margin-bottom:10px;"><label>Target Depot Database</label><select onchange="selectDepotUserFilter(this.value)">${state.depots.map(d => `<option value="${esc(d.id)}" ${d.id === selectedDep.id ? 'selected' : ''}>${esc(d.name)} (${esc(d.code)})</option>`).join('')}</select></div>`
+        : `<p style="font-size:12.5px;color:#475569;margin-bottom:10px;">Managing users for: <strong>${esc(selectedDep.name)} Depot (${esc(selectedDep.code)})</strong></p>`;
+
+      return `${depotSection}
+      <div class="card">
+        <div class="toolbar">
+          <h3>${eu ? `Edit User in ${esc(selectedDep.name)}` : `Depot-Wise User Management — ${esc(selectedDep.name)}`}</h3>
+          ${eu ? `<button class="btn btn-outline btn-sm" onclick="state.editingDepotUserKey=null;render();">Cancel Edit</button>` : ''}
+        </div>
+        ${depotSelectHtml}
+        <div class="grid">
+          <div><label>User ID *</label><input id="duId" value="${esc(eu?.userId || '')}" placeholder="DA-001" /></div>
+          <div><label>Full Name *</label><input id="duName" value="${esc(eu?.name || '')}" /></div>
+          <div><label>Phone</label><input id="duPhone" value="${esc(eu?.phone || '')}" /></div>
+          <div><label>Username *</label><input id="duUsername" value="${esc(eu?.username || '')}" placeholder="Login ID" /></div>
+          <div><label>Role</label><select id="duRole">
+            <option value="user" ${(eu?.role || 'user') === 'user' ? 'selected' : ''}>DA (user)</option>
+            <option value="admin" ${eu?.role === 'admin' ? 'selected' : ''}>DIC (admin)</option>
+            <option value="superadmin" ${eu?.role === 'superadmin' ? 'selected' : ''}>RSM (superadmin)</option>
+          </select></div>
+          <div><label>Password ${eu ? '(leave blank to keep)' : '*'}</label><input id="duPass" type="password" /></div>
+        </div>
+        <button class="btn btn-teal" onclick="saveDepotUser()">${eu ? 'Update Depot User' : `Create User in ${esc(selectedDep.name)}`}</button>
+      </div>
+      <div class="card">
+        <h3>${esc(selectedDep.name)} Depot Users (${Object.keys(state.depotUsersMap || {}).length})</h3>
+        <div class="table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Depot</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>${userRows || '<tr><td colspan="7" style="text-align:center;color:#64748B;">No users found in this depot.</td></tr>'}</tbody></table></div>
+      </div>`;
     }
 
     const MONTH_BASED_NODES = ['Bills', 'IOU_List', 'TopSheets'];
@@ -5229,7 +6099,7 @@
     // =========================================================================
     // MODULE 2: BANK DEPOSIT (bank_*)
     // =========================================================================
-    function canEditBank() { return state.currentUser?.role === 'admin'; }
+    function canEditBank() { return state.currentUser?.role === 'admin' || state.currentUser?.role === 'systemadmin'; }
     function bankFmt(n) { return '৳ ' + money(n || 0); }
     function bankEnsureDraft() {
       if (!state.depositDraft) {
@@ -5854,8 +6724,8 @@
     // =========================================================================
     // MODULE 3: DEPOT BILL / DEPOTSYS (depot_*)
     // =========================================================================
-    function isDepotDic() { return state.currentUser?.role === 'admin'; }
-    function isDepotRsm() { return state.currentUser?.role === 'superadmin'; }
+    function isDepotDic() { return state.currentUser?.role === 'admin' || state.currentUser?.role === 'systemadmin'; }
+    function isDepotRsm() { return state.currentUser?.role === 'superadmin' || state.currentUser?.role === 'systemadmin'; }
     function depotCatMeta(name) { return state.depotCategories.find(c => c.name === name) || { name, color: '#94a3b8' }; }
     function depotCatAbbr(name) {
       const words = String(name || '').replace(/&/g, '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);

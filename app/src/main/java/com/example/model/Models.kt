@@ -3,7 +3,8 @@ package com.example.model
 enum class UserRole(val key: String, val label: String, val shortLabel: String) {
   USER("user", "Delivery Assistant", "DA"),
   ADMIN("admin", "Admin (DIC)", "DIC"),
-  SUPERADMIN("superadmin", "Super Admin (RSM)", "RSM");
+  SUPERADMIN("superadmin", "Super Admin (RSM)", "RSM"),
+  SYSTEMADMIN("systemadmin", "System Admin", "SYS");
 
   companion object {
     fun fromKey(key: String?): UserRole = entries.firstOrNull { it.key == key?.lowercase() } ?: USER
@@ -13,6 +14,10 @@ enum class UserRole(val key: String, val label: String, val shortLabel: String) 
 enum class AppSuite(val label: String) {
   DELIVERY("Delivery & IOU"),
   OFFICE("Office Bills"),
+  CONVEYANCE("Conveyance Bill"),
+  BANK("Bank Deposit"),
+  DEPOT("Depot Bill"),
+  SETTING("Setting"),
 }
 
 enum class AppTab(val label: String, val suite: AppSuite) {
@@ -24,16 +29,50 @@ enum class AppTab(val label: String, val suite: AppSuite) {
   DELIVERY_SUMMARY("Summary", AppSuite.DELIVERY),
   DELIVERY_TOPSHEET("Top Sheet", AppSuite.DELIVERY),
   USERS("Users", AppSuite.DELIVERY),
-  SETTINGS("Settings", AppSuite.DELIVERY),
 
   OFFICE_DASHBOARD("Overview", AppSuite.OFFICE),
   OFFICE_LUNCH("Lunch", AppSuite.OFFICE),
   OFFICE_CLEANING("Cleaning", AppSuite.OFFICE),
   OFFICE_DINNER("Dinner", AppSuite.OFFICE),
   OFFICE_HSAB("HSAB", AppSuite.OFFICE),
+
+  CONV_ENTRY("Entry", AppSuite.CONVEYANCE),
+  CONV_SUMMARY("Summary", AppSuite.CONVEYANCE),
+  CONV_IOU("IOU", AppSuite.CONVEYANCE),
+  CONV_LOCATIONS("Locations", AppSuite.CONVEYANCE),
+
+  BANK_DASHBOARD("Overview", AppSuite.BANK),
+  BANK_ENTRY("Deposit", AppSuite.BANK),
+  BANK_MANAGE("Banks", AppSuite.BANK),
+
+  DEPOT_OVERVIEW("Overview", AppSuite.DEPOT),
+  DEPOT_BILLS("Bills", AppSuite.DEPOT),
+  DEPOT_PARTICULARS("Particulars", AppSuite.DEPOT),
+
+  DEPOT_SETTINGS("Setting", AppSuite.SETTING),
+  SETTINGS("Backup", AppSuite.SETTING),
 }
 
 enum class SyncState { CONNECTING, SYNCED, OFFLINE, ERROR }
+
+data class DepotConfig(
+  val id: String,
+  val code: String = "",
+  val name: String = "",
+  val address: String = "",
+  val apiKey: String = "",
+  val authDomain: String = "",
+  val databaseUrl: String = "",
+  val projectId: String = "",
+  val storageBucket: String = "",
+  val messagingSenderId: String = "",
+  val appId: String = "",
+  val measurementId: String = "",
+  val isDefault: Boolean = false,
+  val isActive: Boolean = true,
+  val createdAt: Long = 0L,
+  val updatedAt: Long = 0L,
+)
 
 data class AppUser(
   val key: String,
@@ -41,6 +80,7 @@ data class AppUser(
   val name: String = "",
   val phone: String = "",
   val depot: String = "Kushtia",
+  val depotId: String = "",
   val username: String = "",
   val email: String = "",
   val role: UserRole = UserRole.USER,
@@ -226,4 +266,104 @@ data class DeletePreviewRow(
   val groupCount: Int,
   val samples: List<String>,
   val error: String? = null,
+)
+
+// ---- CONVEYANCE BILL MODELS ----
+
+data class ConvRow(
+  val from: String = "",
+  val to: String = "",
+  val mode: String = "Rickshaw",
+  val amount: Double = 0.0,
+)
+
+data class ConvBill(
+  val id: String = "",
+  val billNo: String = "",
+  val billDate: String = "",
+  val name: String = "",
+  val depot: String = "Kushtia",
+  val dept: String = "Distribution",
+  val purpose: String = "",
+  val rows: List<ConvRow> = emptyList(),
+  val total: Double = 0.0,
+  val iouId: String? = null,
+  val cnNumber: String = "",
+  val convType: String = "",
+  val ref: String = "",
+  val timestamp: Long = 0L,
+)
+
+data class ConvIou(
+  val id: String = "",
+  val iouNo: String = "",
+  val iouDate: String = "",
+  val name: String = "",
+  val depot: String = "Kushtia",
+  val dept: String = "Distribution",
+  val purpose: String = "",
+  val convType: String = "",
+  val cnNumber: String = "",
+  val ref: String = "",
+  val amount: Double = 0.0,
+  val iouType: String = "Bill Entry",
+  val status: String = "Pending", // Pending, Used, Auto Used
+  val usedInBillId: String? = null,
+  val timestamp: Long = 0L,
+)
+
+data class ConvLocation(
+  val id: String = "",
+  val name: String = "",
+  val timestamp: Long = 0L,
+)
+
+// ---- BANK DEPOSIT MODELS ----
+
+data class BankItem(
+  val id: String = "",
+  val name: String = "",
+  val accountNo: String = "",
+  val branch: String = "",
+  val isActive: Boolean = true,
+)
+
+data class BankDeposit(
+  val id: String = "",
+  val month: String = "",
+  val date: String = "",
+  val bankId: String = "",
+  val bankName: String = "",
+  val accountNo: String = "",
+  val branch: String = "",
+  val amount: Double = 0.0,
+  val territory: String = "",
+  val trxNo: String = "",
+)
+
+// ---- DEPOT BILL MODELS ----
+
+data class DepotCategory(
+  val id: String = "",
+  val name: String = "",
+  val color: String = "#0D9488",
+)
+
+data class DepotParticular(
+  val id: String = "",
+  val name: String = "",
+  val category: String = "",
+)
+
+data class DepotBillItem(
+  val id: String = "",
+  val month: String = "",
+  val category: String = "",
+  val particular: String = "",
+  val qty: Int = 1,
+  val ref: String = "",
+  val type: String = "Debit", // Debit or Credit
+  val amount: Double = 0.0,
+  val checked: Boolean = false,
+  val checkedByName: String = "",
 )

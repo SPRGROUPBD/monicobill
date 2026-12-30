@@ -4,14 +4,24 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.BillRepository
+import com.example.data.FirebaseConfig
 import com.example.data.FirebaseRtdbClient
 import com.example.data.SessionManager
 import com.example.model.AppSuite
 import com.example.model.AppTab
 import com.example.model.AppUser
+import com.example.model.BankDeposit
+import com.example.model.BankItem
 import com.example.model.CleaningBill
+import com.example.model.ConvBill
+import com.example.model.ConvIou
+import com.example.model.ConvLocation
 import com.example.model.DeletePreviewRow
 import com.example.model.DeliveryBill
+import com.example.model.DepotBillItem
+import com.example.model.DepotCategory
+import com.example.model.DepotConfig
+import com.example.model.DepotParticular
 import com.example.model.DinnerBill
 import com.example.model.ExpenseItem
 import com.example.model.HolidayInfo
@@ -74,6 +84,28 @@ data class AppUiState(
   val hsabBills: List<HsabBill> = emptyList(),
   val holidaysByYear: Map<Int, List<HolidayInfo>> = emptyMap(),
 
+  // Conveyance Bill data
+  val convBills: List<ConvBill> = emptyList(),
+  val convIous: List<ConvIou> = emptyList(),
+  val convLocations: List<ConvLocation> = emptyList(),
+
+  // Bank Deposit data
+  val banks: List<BankItem> = emptyList(),
+  val bankDeposits: List<BankDeposit> = emptyList(),
+
+  // Depot Bill data
+  val depotCategories: List<DepotCategory> = emptyList(),
+  val depotParticulars: List<DepotParticular> = emptyList(),
+  val depotBills: List<DepotBillItem> = emptyList(),
+
+  // Multi-depot & Setting state
+  val depots: List<DepotConfig> = listOf(FirebaseConfig.defaultDepot()),
+  val activeDepot: DepotConfig = FirebaseConfig.defaultDepot(),
+  val depotUsers: List<AppUser> = emptyList(),
+  val selectedDepotFilterId: String = FirebaseConfig.DEFAULT_DEPOT_ID,
+  val depotTestResult: String? = null,
+  val isTestingDepot: Boolean = false,
+
   // Settings / Backup
   val lastBackupJson: String? = null,
   val deletePreview: List<DeletePreviewRow> = emptyList(),
@@ -94,18 +126,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     restoreSession()
   }
 
+  private fun resolveDepotForUser(user: AppUser, depots: List<DepotConfig>): DepotConfig {
+    val list = depots.ifEmpty { listOf(FirebaseConfig.defaultDepot()) }
+    return if (user.role == UserRole.SYSTEMADMIN) {
+      val savedId = sessionManager.loadActiveDepotId()
+      list.firstOrNull { it.id == savedId } ?: list.firstOrNull { it.isDefault } ?: list.first()
+    } else {
+      list.firstOrNull { user.depotId.isNotBlank() && it.id.equals(user.depotId, ignoreCase = true) }
+        ?: list.firstOrNull { user.depot.isNotBlank() && it.name.equals(user.depot, ignoreCase = true) }
+        ?: list.firstOrNull { it.isDefault }
+        ?: list.first()
+    }
+  }
+
   private fun restoreSession() {
     viewModelScope.launch {
       val saved = sessionManager.loadUser()
       if (saved != null) {
+        val depots = repo.fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
+        val resolved = resolveDepotForUser(saved, depots)
+        repo.setActiveDatabase(resolved)
         val active = repo.checkUserStillActive(saved.key)
         if (!active) {
+          client.resetToMaster()
+          repo.clearDepotCaches()
           sessionManager.clearUser()
-          _uiState.update { it.copy(isCheckingSession = false, currentUser = null, loginError = "Your account has been deactivated.") }
+          _uiState.update {
+            it.copy(
+              isCheckingSession = false,
+              currentUser = null,
+              depots = depots,
+              activeDepot = FirebaseConfig.defaultDepot(),
+              loginError = "Your account has been deactivated.",
+            )
+          }
           return@launch
         }
-        _uiState.update { it.copy(isCheckingSession = false, currentUser = saved, activeTab = AppTab.DELIVERY_DASHBOARD) }
-        onAuthenticated(saved)
+        _uiState.update {
+          it.copy(
+            isCheckingSession = false,
+            currentUser = saved,
+            depots = depots,
+            activeDepot = resolved,
+            selectedDepotFilterId = resolved.id,
+            activeTab = AppTab.DELIVERY_DASHBOARD,
+          )
+        }
+        onAuthenticated(saved, depots)
       } else {
         _uiState.update { it.copy(isCheckingSession = false) }
         checkConnection()
@@ -118,11 +185,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     _uiState.update { it.copy(syncState = if (ok) SyncState.SYNCED else SyncState.OFFLINE) }
   }
 
-  private fun onAuthenticated(user: AppUser) {
-    viewModelScope.launch { repo.setOnlinePresence(user) }
-    refreshAll()
-    loadHolidaysForYear(Formatters.currentMonthIso().substringBefore("-").toIntOrNull() ?: 2026)
-    startRealtimePolling()
+  private fun onAuthenticated(user: AppUser, preloadedDepots: List<DepotConfig>? = null) {
+    viewModelScope.launch {
+      val depots = preloadedDepots ?: repo.fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
+      val resolved = resolveDepotForUser(user, depots)
+      val switched = _uiState.value.activeDepot.id != resolved.id || client.activeBaseUrl != resolved.databaseUrl
+      if (switched) {
+        repo.clearDepotCaches()
+      }
+      repo.setActiveDatabase(resolved)
+      _uiState.update { st ->
+        st.copy(
+          depots = depots,
+          activeDepot = resolved,
+          selectedDepotFilterId = resolved.id,
+          users = if (switched) emptyList() else st.users,
+          depotUsers = if (switched) emptyList() else st.depotUsers,
+          onlineUsers = if (switched) emptyList() else st.onlineUsers,
+          bills = if (switched) emptyList() else st.bills,
+          ious = if (switched) emptyList() else st.ious,
+          allIous = if (switched) emptyList() else st.allIous,
+          topSheets = if (switched) emptyList() else st.topSheets,
+          lunchBills = if (switched) emptyList() else st.lunchBills,
+          cleaningBills = if (switched) emptyList() else st.cleaningBills,
+          dinnerBills = if (switched) emptyList() else st.dinnerBills,
+          hsabBills = if (switched) emptyList() else st.hsabBills,
+          convBills = if (switched) emptyList() else st.convBills,
+          convIous = if (switched) emptyList() else st.convIous,
+          convLocations = if (switched) emptyList() else st.convLocations,
+          banks = if (switched) emptyList() else st.banks,
+          bankDeposits = if (switched) emptyList() else st.bankDeposits,
+          depotCategories = if (switched) emptyList() else st.depotCategories,
+          depotParticulars = if (switched) emptyList() else st.depotParticulars,
+          depotBills = if (switched) emptyList() else st.depotBills,
+          editingBill = if (switched) null else st.editingBill,
+          prefillIou = if (switched) null else st.prefillIou,
+          editingIou = if (switched) null else st.editingIou,
+          editingDinner = if (switched) null else st.editingDinner,
+          editingHsab = if (switched) null else st.editingHsab,
+          deletePreview = if (switched) emptyList() else st.deletePreview,
+        )
+      }
+      repo.setOnlinePresence(user)
+      loadUsersForDepot(resolved)
+      refreshAll()
+      loadHolidaysForYear(Formatters.currentMonthIso().substringBefore("-").toIntOrNull() ?: 2026)
+      startRealtimePolling()
+    }
   }
 
   /** Periodic background refresh keeps dashboards, IOUs, bills, and presence synced in real time. */
@@ -166,6 +275,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       _uiState.update { it.copy(syncState = SyncState.CONNECTING) }
       val month = _uiState.value.globalMonth
+      val depotsRes = repo.fetchDepots()
       val usersRes = repo.fetchAllUsers()
       val onlineRes = repo.fetchOnlineUsers()
       val billsRes = repo.fetchAllBills()
@@ -176,10 +286,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       val cleanRes = repo.fetchCleaningBills()
       val dinnerRes = repo.fetchDinnerBills()
       val hsabRes = repo.fetchHsabBills()
-      val anyOk = billsRes.isSuccess || iousRes.isSuccess || usersRes.isSuccess || lunchRes.isSuccess
+      val convBillsRes = repo.fetchConvBills()
+      val convIousRes = repo.fetchConvIous()
+      val convLocRes = repo.fetchConvLocations()
+      val banksRes = repo.fetchBanks()
+      val bankDepRes = repo.fetchBankDeposits()
+      val depCatRes = repo.fetchDepotCategories()
+      val depPartRes = repo.fetchDepotParticulars()
+      val depBillsRes = repo.fetchDepotBills()
+      val filterDepot = (depotsRes.getOrDefault(_uiState.value.depots))
+        .firstOrNull { it.id == _uiState.value.selectedDepotFilterId }
+        ?: _uiState.value.activeDepot
+      val depotUsersRes = repo.fetchUsersForDepot(filterDepot)
+      val anyOk = billsRes.isSuccess || iousRes.isSuccess || usersRes.isSuccess || lunchRes.isSuccess || depotsRes.isSuccess
       _uiState.update { st ->
+        val updatedDepots = depotsRes.getOrDefault(st.depots)
+        val refreshedActive = updatedDepots.firstOrNull { it.id == st.activeDepot.id } ?: st.activeDepot
         st.copy(
           syncState = if (anyOk) SyncState.SYNCED else SyncState.OFFLINE,
+          depots = updatedDepots,
+          activeDepot = refreshedActive,
+          depotUsers = depotUsersRes.getOrDefault(st.depotUsers),
           users = usersRes.getOrDefault(st.users),
           onlineUsers = onlineRes.getOrDefault(st.onlineUsers),
           bills = billsRes.getOrDefault(st.bills),
@@ -190,6 +317,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           cleaningBills = cleanRes.getOrDefault(st.cleaningBills),
           dinnerBills = dinnerRes.getOrDefault(st.dinnerBills),
           hsabBills = hsabRes.getOrDefault(st.hsabBills),
+          convBills = convBillsRes.getOrDefault(st.convBills),
+          convIous = convIousRes.getOrDefault(st.convIous),
+          convLocations = convLocRes.getOrDefault(st.convLocations),
+          banks = banksRes.getOrDefault(st.banks),
+          bankDeposits = bankDepRes.getOrDefault(st.bankDeposits),
+          depotCategories = depCatRes.getOrDefault(st.depotCategories),
+          depotParticulars = depPartRes.getOrDefault(st.depotParticulars),
+          depotBills = depBillsRes.getOrDefault(st.depotBills),
         )
       }
     }
@@ -284,8 +419,208 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       if (user != null) repo.removeOnlinePresence(user.key)
       client.clearAuth()
+      client.resetToMaster()
+      repo.clearDepotCaches()
       sessionManager.clearUser()
       _uiState.value = AppUiState(isCheckingSession = false, syncState = SyncState.SYNCED)
+    }
+  }
+
+  // ---- MULTI-DEPOT & SETTING ----
+
+  fun selectActiveDepot(depot: DepotConfig) {
+    val cur = _uiState.value.currentUser ?: return
+    if (cur.role != UserRole.SYSTEMADMIN) {
+      notifyErr(SecurityException("Only System Admin can switch depots"))
+      return
+    }
+    viewModelScope.launch {
+      repo.removeOnlinePresence(cur.key)
+      repo.clearDepotCaches()
+      repo.setActiveDatabase(depot)
+      _uiState.update { st ->
+        st.copy(
+          activeDepot = depot,
+          selectedDepotFilterId = depot.id,
+          users = emptyList(),
+          depotUsers = emptyList(),
+          onlineUsers = emptyList(),
+          bills = emptyList(),
+          ious = emptyList(),
+          allIous = emptyList(),
+          topSheets = emptyList(),
+          lunchBills = emptyList(),
+          cleaningBills = emptyList(),
+          dinnerBills = emptyList(),
+          hsabBills = emptyList(),
+          convBills = emptyList(),
+          convIous = emptyList(),
+          convLocations = emptyList(),
+          banks = emptyList(),
+          bankDeposits = emptyList(),
+          depotCategories = emptyList(),
+          depotParticulars = emptyList(),
+          depotBills = emptyList(),
+          editingBill = null,
+          prefillIou = null,
+          editingIou = null,
+          editingDinner = null,
+          editingHsab = null,
+          deletePreview = emptyList(),
+          syncState = SyncState.CONNECTING,
+          message = "Switched to ${depot.name} Depot",
+        )
+      }
+      repo.setOnlinePresence(cur)
+      loadUsersForDepot(depot)
+      refreshAll()
+    }
+  }
+
+  fun saveDepot(depot: DepotConfig, isEditing: Boolean) {
+    val cur = _uiState.value.currentUser ?: return
+    if (cur.role != UserRole.SYSTEMADMIN) {
+      notifyErr(SecurityException("Only System Admin can manage depot databases"))
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveDepot(depot, isEditing)
+      if (res.isSuccess) {
+        val saved = res.getOrThrow()
+        val updatedDepots = repo.fetchDepots().getOrDefault(_uiState.value.depots)
+        val wasActive = _uiState.value.activeDepot.id == saved.id
+        if (wasActive) {
+          repo.setActiveDatabase(saved)
+        }
+        _uiState.update { st ->
+          st.copy(
+            isBusy = false,
+            depots = updatedDepots,
+            activeDepot = if (wasActive) saved else st.activeDepot,
+            message = if (isEditing) "Depot \"${saved.name}\" updated" else "Depot \"${saved.name}\" added",
+          )
+        }
+        if (wasActive) refreshAll()
+      } else {
+        notifyErr(res.exceptionOrNull(), "Failed to save depot")
+      }
+    }
+  }
+
+  fun deleteDepot(depot: DepotConfig) {
+    val cur = _uiState.value.currentUser ?: return
+    if (cur.role != UserRole.SYSTEMADMIN) {
+      notifyErr(SecurityException("Only System Admin can delete depot databases"))
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.deleteDepot(depot)
+      if (res.isSuccess) {
+        val updatedDepots = repo.fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
+        val needFallback = _uiState.value.activeDepot.id == depot.id
+        val fallback = updatedDepots.firstOrNull { it.isDefault } ?: FirebaseConfig.defaultDepot()
+        _uiState.update { st ->
+          st.copy(
+            isBusy = false,
+            depots = updatedDepots,
+            selectedDepotFilterId = if (st.selectedDepotFilterId == depot.id) fallback.id else st.selectedDepotFilterId,
+            message = "Depot \"${depot.name}\" deleted",
+          )
+        }
+        if (needFallback) {
+          selectActiveDepot(fallback)
+        }
+      } else {
+        notifyErr(res.exceptionOrNull(), "Failed to delete depot")
+      }
+    }
+  }
+
+  fun testDepotConnection(url: String) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isTestingDepot = true, depotTestResult = null) }
+      val res = repo.testDepotConnection(url)
+      val msg = if (res.isSuccess && res.getOrDefault(false)) {
+        "Connected successfully"
+      } else {
+        val err = res.exceptionOrNull()?.message ?: "Unreachable or invalid RTDB URL"
+        "Connection failed: $err"
+      }
+      _uiState.update { it.copy(isTestingDepot = false, depotTestResult = msg) }
+    }
+  }
+
+  fun clearDepotTestResult() = _uiState.update { it.copy(depotTestResult = null) }
+
+  fun setDepotUserFilter(depotId: String) {
+    val cur = _uiState.value.currentUser ?: return
+    val allowedId = if (cur.role == UserRole.SYSTEMADMIN) depotId else _uiState.value.activeDepot.id
+    val depot = _uiState.value.depots.firstOrNull { it.id == allowedId } ?: _uiState.value.activeDepot
+    _uiState.update { it.copy(selectedDepotFilterId = depot.id, depotUsers = emptyList()) }
+    loadUsersForDepot(depot)
+  }
+
+  fun loadUsersForDepot(depot: DepotConfig) {
+    viewModelScope.launch {
+      val res = repo.fetchUsersForDepot(depot)
+      if (res.isSuccess) {
+        _uiState.update { st ->
+          if (st.selectedDepotFilterId == depot.id) st.copy(depotUsers = res.getOrThrow()) else st
+        }
+      }
+    }
+  }
+
+  fun saveUserForDepot(
+    depot: DepotConfig,
+    existingKey: String?,
+    userId: String,
+    name: String,
+    phone: String,
+    username: String,
+    email: String,
+    password: String,
+    role: UserRole,
+    photoUrl: String,
+  ) {
+    val cur = _uiState.value.currentUser ?: return
+    val targetDepot = if (cur.role == UserRole.SYSTEMADMIN) depot else _uiState.value.activeDepot
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveUserForDepot(targetDepot, existingKey, userId, name, phone, username, email, password, role, photoUrl)
+      if (res.isSuccess) {
+        notifyOk(if (existingKey == null) "User created in ${targetDepot.name}" else "User updated in ${targetDepot.name}")
+        loadUsersForDepot(targetDepot)
+        if (targetDepot.id == _uiState.value.activeDepot.id) refreshAll()
+      } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun toggleUserActiveForDepot(depot: DepotConfig, user: AppUser) {
+    val cur = _uiState.value.currentUser ?: return
+    val targetDepot = if (cur.role == UserRole.SYSTEMADMIN) depot else _uiState.value.activeDepot
+    viewModelScope.launch {
+      val res = repo.toggleUserActiveForDepot(targetDepot, user.key, !user.isActive)
+      if (res.isSuccess) {
+        notifyOk(if (user.isActive) "${user.name} deactivated" else "${user.name} activated")
+        loadUsersForDepot(targetDepot)
+        if (targetDepot.id == _uiState.value.activeDepot.id) refreshAll()
+      } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteUserForDepot(depot: DepotConfig, user: AppUser) {
+    val cur = _uiState.value.currentUser ?: return
+    val targetDepot = if (cur.role == UserRole.SYSTEMADMIN) depot else _uiState.value.activeDepot
+    viewModelScope.launch {
+      val res = repo.deleteUserForDepot(targetDepot, user.key)
+      if (res.isSuccess) {
+        notifyOk("User removed from ${targetDepot.name}")
+        loadUsersForDepot(targetDepot)
+        if (targetDepot.id == _uiState.value.activeDepot.id) refreshAll()
+      } else notifyErr(res.exceptionOrNull())
     }
   }
 
@@ -295,6 +630,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val defaultTab = when (suite) {
       AppSuite.DELIVERY -> AppTab.DELIVERY_DASHBOARD
       AppSuite.OFFICE -> AppTab.OFFICE_DASHBOARD
+      AppSuite.CONVEYANCE -> AppTab.CONV_ENTRY
+      AppSuite.BANK -> AppTab.BANK_DASHBOARD
+      AppSuite.DEPOT -> AppTab.DEPOT_OVERVIEW
+      AppSuite.SETTING -> AppTab.DEPOT_SETTINGS
     }
     _uiState.update { it.copy(activeSuite = suite, activeTab = defaultTab) }
   }
@@ -438,7 +777,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val user = _uiState.value.currentUser ?: return
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true) }
-      val res = repo.saveDeduction(bill, updatedExpenses, remarks, user.name, user.role == UserRole.SUPERADMIN)
+      val res = repo.saveDeduction(bill, updatedExpenses, remarks, user.name, user.role == UserRole.SUPERADMIN || user.role == UserRole.SYSTEMADMIN)
       if (res.isSuccess) {
         notifyOk("Checking & deduction saved")
         refreshAll()
@@ -649,6 +988,168 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       val res = repo.deleteHsabBill(id)
       if (res.isSuccess) { notifyOk("HSAB bill deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  // ---- CONVEYANCE BILL ----
+
+  fun saveConvBill(b: ConvBill, prevIouId: String? = null) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveConvBill(b, prevIouId)
+      if (res.isSuccess) { notifyOk(if (b.id.isBlank()) "Conveyance bill saved" else "Conveyance bill updated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteConvBill(b: ConvBill) {
+    viewModelScope.launch {
+      val res = repo.deleteConvBill(b)
+      if (res.isSuccess) { notifyOk("Conveyance bill deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveConvIou(item: ConvIou) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveConvIou(item)
+      if (res.isSuccess) { notifyOk(if (item.id.isBlank()) "Conveyance IOU saved" else "Conveyance IOU updated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteConvIou(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteConvIou(id)
+      if (res.isSuccess) { notifyOk("Conveyance IOU deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveConvLocation(name: String) {
+    viewModelScope.launch {
+      val res = repo.saveConvLocation(name)
+      if (res.isSuccess) { notifyOk("Location added"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteConvLocation(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteConvLocation(id)
+      if (res.isSuccess) { notifyOk("Location deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  // ---- BANK DEPOSIT ----
+
+  fun saveBank(b: BankItem) {
+    val role = _uiState.value.currentUser?.role
+    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) {
+      notifyErr(SecurityException("Only Admin (DIC) or System Admin can manage banks"))
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveBank(b)
+      if (res.isSuccess) { notifyOk(if (b.id.isBlank()) "Bank added" else "Bank updated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun toggleBankActive(bank: BankItem) {
+    val role = _uiState.value.currentUser?.role
+    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    viewModelScope.launch {
+      val res = repo.toggleBankActive(bank.id, !bank.isActive)
+      if (res.isSuccess) { notifyOk(if (bank.isActive) "${bank.name} disabled" else "${bank.name} enabled"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteBank(id: String) {
+    val role = _uiState.value.currentUser?.role
+    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    viewModelScope.launch {
+      val res = repo.deleteBank(id)
+      if (res.isSuccess) { notifyOk("Bank deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveBankDeposit(d: BankDeposit) {
+    val role = _uiState.value.currentUser?.role
+    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) {
+      notifyErr(SecurityException("Only Admin (DIC) or System Admin can save deposits"))
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveBankDeposit(d)
+      if (res.isSuccess) { notifyOk(if (d.id.isBlank()) "Deposit saved" else "Deposit updated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteBankDeposit(id: String) {
+    val role = _uiState.value.currentUser?.role
+    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    viewModelScope.launch {
+      val res = repo.deleteBankDeposit(id)
+      if (res.isSuccess) { notifyOk("Deposit deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  // ---- DEPOT BILL ----
+
+  fun saveDepotBill(b: DepotBillItem) {
+    val role = _uiState.value.currentUser?.role
+    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) {
+      notifyErr(SecurityException("Only Admin (DIC) or System Admin can save depot bills"))
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveDepotBill(b)
+      if (res.isSuccess) { notifyOk(if (b.id.isBlank()) "Depot bill saved" else "Depot bill updated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun toggleDepotBillCheck(b: DepotBillItem) {
+    val cur = _uiState.value.currentUser ?: return
+    if (cur.role != UserRole.SUPERADMIN && cur.role != UserRole.SYSTEMADMIN) {
+      notifyErr(SecurityException("Only RSM or System Admin can re-check bills"))
+      return
+    }
+    viewModelScope.launch {
+      val res = repo.toggleDepotBillCheck(b.id, !b.checked, cur.key, cur.name)
+      if (res.isSuccess) { notifyOk(if (!b.checked) "Bill marked checked" else "Check cleared"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteDepotBill(id: String) {
+    val role = _uiState.value.currentUser?.role
+    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    viewModelScope.launch {
+      val res = repo.deleteDepotBill(id)
+      if (res.isSuccess) { notifyOk("Depot bill deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveDepotParticular(name: String, category: String) {
+    val role = _uiState.value.currentUser?.role
+    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    viewModelScope.launch {
+      val res = repo.saveDepotParticular(name, category)
+      if (res.isSuccess) { notifyOk("Particular added"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteDepotParticular(id: String) {
+    val role = _uiState.value.currentUser?.role
+    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    viewModelScope.launch {
+      val res = repo.deleteDepotParticular(id)
+      if (res.isSuccess) { notifyOk("Particular deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
     }
   }
 

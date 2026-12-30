@@ -18,10 +18,25 @@ import java.util.concurrent.TimeUnit
  * without requiring google-services.json.
  */
 class FirebaseRtdbClient(
-  private val baseUrl: String = FirebaseConfig.DATABASE_URL.trimEnd('/'),
+  val masterBaseUrl: String = FirebaseConfig.DATABASE_URL.trimEnd('/'),
   private val apiKey: String = FirebaseConfig.API_KEY,
 ) {
   private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+  @Volatile
+  var activeBaseUrl: String = masterBaseUrl
+    private set
+
+  fun setActiveDatabaseUrl(rawUrl: String): Boolean {
+    val clean = FirebaseConfig.normalizeDatabaseUrl(rawUrl)
+    if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) return false
+    activeBaseUrl = clean
+    return true
+  }
+
+  fun resetToMaster() {
+    activeBaseUrl = masterBaseUrl
+  }
 
   val httpClient: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(12, TimeUnit.SECONDS)
@@ -35,13 +50,17 @@ class FirebaseRtdbClient(
   @Volatile
   var authLocalId: String? = null
 
-  private fun buildNodeUrl(path: String): String {
+  private fun buildNodeUrlFor(rootUrl: String, path: String, useAuthToken: Boolean = true): String {
     val clean = path.trim('/').split("/").filter { it.isNotBlank() }
       .joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
-    val token = idToken
+    val token = if (useAuthToken) idToken else null
     val suffix = if (!token.isNullOrBlank()) "?auth=${URLEncoder.encode(token, "UTF-8")}" else ""
-    return if (clean.isEmpty()) "$baseUrl/.json$suffix" else "$baseUrl/$clean.json$suffix"
+    val base = rootUrl.trimEnd('/')
+    return if (clean.isEmpty()) "$base/.json$suffix" else "$base/$clean.json$suffix"
   }
+
+  private fun buildNodeUrl(path: String): String =
+    buildNodeUrlFor(activeBaseUrl, path, useAuthToken = (activeBaseUrl == masterBaseUrl))
 
   /** Sign in with Firebase Authentication (Email/Password REST API). */
   suspend fun signInWithEmailPassword(email: String, password: String): Result<FirebaseAuthSession> =
@@ -208,11 +227,88 @@ class FirebaseRtdbClient(
     }
   }
 
-  /** Lightweight connectivity ping against RTDB root shallow key. */
+  suspend fun getObjectAtUrl(rootUrl: String, path: String): Result<JSONObject?> = withContext(Dispatchers.IO) {
+    runCatching {
+      val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
+      if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
+      val req = Request.Builder().url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl))).get().build()
+      httpClient.newCall(req).execute().use { resp ->
+        val text = resp.body?.string().orEmpty()
+        if (!resp.isSuccessful) throw IOException("Database read failed (${resp.code})")
+        if (text.isBlank() || text == "null") null else JSONObject(text)
+      }
+    }
+  }
+
+  suspend fun putObjectAtUrl(rootUrl: String, path: String, obj: JSONObject): Result<Unit> = withContext(Dispatchers.IO) {
+    runCatching {
+      val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
+      if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
+      val req = Request.Builder()
+        .url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl)))
+        .put(obj.toString().toRequestBody(jsonMedia))
+        .build()
+      httpClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) throw IOException("Database write failed (${resp.code})")
+      }
+    }
+  }
+
+  suspend fun patchObjectAtUrl(rootUrl: String, path: String, obj: JSONObject): Result<Unit> = withContext(Dispatchers.IO) {
+    runCatching {
+      val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
+      if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
+      val req = Request.Builder()
+        .url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl)))
+        .patch(obj.toString().toRequestBody(jsonMedia))
+        .build()
+      httpClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) throw IOException("Database update failed (${resp.code})")
+      }
+    }
+  }
+
+  suspend fun deleteAtUrl(rootUrl: String, path: String): Result<Unit> = withContext(Dispatchers.IO) {
+    runCatching {
+      val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
+      if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
+      val req = Request.Builder()
+        .url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl)))
+        .delete()
+        .build()
+      httpClient.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) throw IOException("Database delete failed (${resp.code})")
+      }
+    }
+  }
+
+  suspend fun getMasterObject(path: String): Result<JSONObject?> = getObjectAtUrl(masterBaseUrl, path)
+  suspend fun putMasterObject(path: String, obj: JSONObject): Result<Unit> = putObjectAtUrl(masterBaseUrl, path, obj)
+  suspend fun patchMasterObject(path: String, obj: JSONObject): Result<Unit> = patchObjectAtUrl(masterBaseUrl, path, obj)
+  suspend fun deleteMaster(path: String): Result<Unit> = deleteAtUrl(masterBaseUrl, path)
+
+  /** Lightweight connectivity ping against any RTDB root shallow key. */
+  suspend fun pingUrl(rootUrl: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    runCatching {
+      val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
+      if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) {
+        throw IllegalArgumentException("URL must be https://*.firebasedatabase.app or https://*.firebaseio.com")
+      }
+      val url = "$clean/Users.json?shallow=true" +
+        (if (clean == masterBaseUrl && !idToken.isNullOrBlank()) "&auth=${URLEncoder.encode(idToken, "UTF-8")}" else "")
+      val req = Request.Builder().url(url).get().build()
+      httpClient.newCall(req).execute().use { resp ->
+        if (resp.code in 200..299) true
+        else throw IOException("HTTP ${resp.code} — check database rules or URL")
+      }
+    }
+  }
+
+  /** Lightweight connectivity ping against active RTDB root shallow key. */
   suspend fun ping(): Boolean = withContext(Dispatchers.IO) {
     runCatching {
-      val url = "$baseUrl/Users.json?shallow=true" +
-        (if (!idToken.isNullOrBlank()) "&auth=${URLEncoder.encode(idToken, "UTF-8")}" else "")
+      val url = "$activeBaseUrl/Users.json?shallow=true" +
+        (if (activeBaseUrl == masterBaseUrl && !idToken.isNullOrBlank()) "&auth=${URLEncoder.encode(idToken, "UTF-8")}" else "")
       val req = Request.Builder().url(url).get().build()
       httpClient.newCall(req).execute().use { resp -> resp.code in 200..499 }
     }.getOrDefault(false)

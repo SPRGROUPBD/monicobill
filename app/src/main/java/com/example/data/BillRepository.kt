@@ -1,9 +1,19 @@
 package com.example.data
 
 import com.example.model.AppUser
+import com.example.model.BankDeposit
+import com.example.model.BankItem
 import com.example.model.CleaningBill
+import com.example.model.ConvBill
+import com.example.model.ConvIou
+import com.example.model.ConvLocation
+import com.example.model.ConvRow
 import com.example.model.DeletePreviewRow
 import com.example.model.DeliveryBill
+import com.example.model.DepotBillItem
+import com.example.model.DepotCategory
+import com.example.model.DepotConfig
+import com.example.model.DepotParticular
 import com.example.model.DinnerBill
 import com.example.model.ExpenseItem
 import com.example.model.HolidayInfo
@@ -26,48 +36,194 @@ class BillRepository(
   private val client: FirebaseRtdbClient,
   private val session: SessionManager,
 ) {
-  // ---- AUTH & USERS ----
+  // ---- DEPOTS & MASTER REGISTRY ----
 
-  /** Looks up a user by userId or username inside RTDB Users node. */
-  suspend fun lookupUser(query: String): Result<Pair<AppUser, String>> {
-    val q = query.trim()
-    if (q.isEmpty()) return Result.failure(IllegalArgumentException("Enter User ID"))
-    return client.getObject("Users").mapCatching { root ->
-      if (root == null) throw NoSuchElementException("No users found in database")
+  suspend fun fetchDepots(): Result<List<DepotConfig>> = runCatching {
+    val root = client.getMasterObject("Depots").getOrNull()
+    val list = mutableListOf<DepotConfig>()
+    if (root != null) {
       val keys = root.keys()
       while (keys.hasNext()) {
         val k = keys.next()
-        val u = root.optJSONObject(k) ?: continue
-        val uid = u.optString("userId", "")
-        val uname = u.optString("username", "")
-        val email = u.optString("email", "")
-        if (uid.equals(q, ignoreCase = true) ||
-          uname.equals(q, ignoreCase = true) ||
-          email.equals(q, ignoreCase = true)
-        ) {
-          val storedCred = u.optString("passwordHash").ifBlank { u.optString("password") }
-          return@mapCatching parseUser(k, u) to storedCred
+        val o = root.optJSONObject(k) ?: continue
+        val d = parseDepot(k, o)
+        if (d.name.isNotBlank() && FirebaseConfig.isValidFirebaseRtdbUrl(d.databaseUrl)) {
+          list.add(d)
         }
       }
+    }
+    if (list.none { it.isDefault || it.id == FirebaseConfig.DEFAULT_DEPOT_ID }) {
+      val def = FirebaseConfig.defaultDepot()
+      list.add(0, def)
+    }
+    list.sortedWith(compareByDescending<DepotConfig> { it.isDefault }.thenBy { it.name.lowercase() })
+  }
+
+  suspend fun saveDepot(depot: DepotConfig, isEditing: Boolean): Result<DepotConfig> {
+    val cleanUrl = FirebaseConfig.normalizeDatabaseUrl(depot.databaseUrl)
+    if (depot.name.isBlank()) return Result.failure(IllegalArgumentException("Enter Depot Name"))
+    if (depot.code.isBlank()) return Result.failure(IllegalArgumentException("Enter Depot Code"))
+    if (!FirebaseConfig.isValidFirebaseRtdbUrl(cleanUrl)) {
+      return Result.failure(IllegalArgumentException("Database URL must be https://*.firebasedatabase.app or https://*.firebaseio.com"))
+    }
+    val id = if (isEditing && depot.id.isNotBlank()) depot.id
+    else Formatters.sanitizeKey(depot.name.trim().lowercase().replace(Regex("\\s+"), "_"))
+      .ifBlank { Formatters.newId("depot") }
+    val now = System.currentTimeMillis()
+    val isDefault = depot.isDefault || id == FirebaseConfig.DEFAULT_DEPOT_ID
+    val obj = JSONObject()
+      .put("id", id)
+      .put("code", depot.code.trim().uppercase())
+      .put("name", depot.name.trim())
+      .put("address", depot.address.trim())
+      .put("apiKey", depot.apiKey.trim())
+      .put("authDomain", depot.authDomain.trim())
+      .put("databaseUrl", cleanUrl)
+      .put("projectId", depot.projectId.trim())
+      .put("storageBucket", depot.storageBucket.trim())
+      .put("messagingSenderId", depot.messagingSenderId.trim())
+      .put("appId", depot.appId.trim())
+      .put("measurementId", depot.measurementId.trim())
+      .put("isDefault", isDefault)
+      .put("isActive", if (isDefault) true else depot.isActive)
+      .put("createdAt", if (depot.createdAt > 0L) depot.createdAt else now)
+      .put("updatedAt", now)
+    return client.putMasterObject("Depots/$id", obj).map {
+      parseDepot(id, obj)
+    }
+  }
+
+  suspend fun deleteDepot(depot: DepotConfig): Result<Unit> {
+    if (depot.isDefault || depot.id == FirebaseConfig.DEFAULT_DEPOT_ID) {
+      return Result.failure(IllegalArgumentException("Default Kushtia depot cannot be deleted"))
+    }
+    return client.deleteMaster("Depots/${depot.id}")
+  }
+
+  suspend fun testDepotConnection(url: String): Result<Boolean> = client.pingUrl(url)
+
+  fun clearDepotCaches() = session.clearDepotCaches()
+
+  fun setActiveDatabase(depot: DepotConfig) {
+    client.setActiveDatabaseUrl(depot.databaseUrl)
+    session.saveActiveDepot(depot.id, depot.databaseUrl)
+  }
+
+  private fun parseDepot(key: String, o: JSONObject) = DepotConfig(
+    id = o.optString("id", key).ifBlank { key },
+    code = o.optString("code", ""),
+    name = o.optString("name", key),
+    address = o.optString("address", ""),
+    apiKey = o.optString("apiKey", ""),
+    authDomain = o.optString("authDomain", ""),
+    databaseUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("databaseUrl", o.optString("databaseURL", ""))),
+    projectId = o.optString("projectId", ""),
+    storageBucket = o.optString("storageBucket", ""),
+    messagingSenderId = o.optString("messagingSenderId", ""),
+    appId = o.optString("appId", ""),
+    measurementId = o.optString("measurementId", ""),
+    isDefault = o.optBoolean("isDefault", key == FirebaseConfig.DEFAULT_DEPOT_ID),
+    isActive = o.optBoolean("isActive", true),
+    createdAt = o.optLong("createdAt", 0L),
+    updatedAt = o.optLong("updatedAt", 0L),
+  )
+
+  private fun matchUserInObject(root: JSONObject?, query: String, fallbackDepot: DepotConfig? = null): Pair<AppUser, String>? {
+    if (root == null) return null
+    val keys = root.keys()
+    while (keys.hasNext()) {
+      val k = keys.next()
+      val u = root.optJSONObject(k) ?: continue
+      val uid = u.optString("userId", "")
+      val uname = u.optString("username", "")
+      val email = u.optString("email", "")
+      if (uid.equals(query, ignoreCase = true) ||
+        uname.equals(query, ignoreCase = true) ||
+        email.equals(query, ignoreCase = true) ||
+        k.equals(query, ignoreCase = true)
+      ) {
+        val storedCred = u.optString("passwordHash").ifBlank { u.optString("password") }
+        val parsed = parseUser(k, u)
+        val user = if (parsed.depotId.isBlank() && fallbackDepot != null) {
+          parsed.copy(depotId = fallbackDepot.id, depot = parsed.depot.ifBlank { fallbackDepot.name })
+        } else parsed
+        return user to storedCred
+      }
+    }
+    return null
+  }
+
+  // ---- AUTH & USERS ----
+
+  /** Looks up a user by userId or username across Master Users, UserDirectory, and active depot DBs. */
+  suspend fun lookupUser(query: String): Result<Pair<AppUser, String>> {
+    val q = query.trim()
+    if (q.isEmpty()) return Result.failure(IllegalArgumentException("Enter User ID"))
+    return runCatching {
+      // 1. Check Master Users (includes Kushtia users and KS if saved)
+      val masterUsers = client.getMasterObject("Users").getOrNull()
+      matchUserInObject(masterUsers, q, FirebaseConfig.defaultDepot())?.let { return@runCatching it }
+
+      // 2. Check Master UserDirectory index (for other depots)
+      val dirUsers = client.getMasterObject("UserDirectory").getOrNull()
+      matchUserInObject(dirUsers, q, null)?.let { return@runCatching it }
+
+      // 3. Check each active depot's own Users node
+      val depots = fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
+      for (d in depots.filter { it.isActive && !it.isDefault }) {
+        val depotUsers = client.getObjectAtUrl(d.databaseUrl, "Users").getOrNull()
+        matchUserInObject(depotUsers, q, d)?.let { return@runCatching it }
+      }
+
+      // 4. Bootstrap System Admin KS (salted SHA-256 hash only; no raw password literal)
+      if (q.equals(FirebaseConfig.SYSTEM_ADMIN_ID, ignoreCase = true) ||
+        q.equals(FirebaseConfig.SYSTEM_ADMIN_KEY, ignoreCase = true)
+      ) {
+        val sysUser = AppUser(
+          key = FirebaseConfig.SYSTEM_ADMIN_KEY,
+          userId = FirebaseConfig.SYSTEM_ADMIN_ID,
+          name = FirebaseConfig.SYSTEM_ADMIN_NAME,
+          depot = "ALL",
+          depotId = "",
+          username = FirebaseConfig.SYSTEM_ADMIN_ID,
+          role = UserRole.SYSTEMADMIN,
+          isActive = true,
+        )
+        return@runCatching sysUser to FirebaseConfig.SYSTEM_ADMIN_PASSWORD_HASH
+      }
+
       throw NoSuchElementException("User \"$q\" not found")
     }
   }
 
   /**
-   * Verifies credentials against Firebase Auth (if email provided) or against the
-   * user record in RTDB (supporting both SHA-256 hashed passwords and existing
-   * legacy accounts migrated cleanly on next update).
+   * Verifies credentials against hashed or existing RTDB password using constant-time comparison.
+   * For System Admin KS bootstrap, seeds Users/sysadmin_ks with salted SHA-256 hash in Master DB.
    */
   suspend fun verifyUserLogin(user: AppUser, storedCredential: String, passwordInput: String): Result<AppUser> {
     if (!user.isActive) return Result.failure(SecurityException("This account is deactivated. Contact Admin."))
     if (passwordInput.isEmpty()) return Result.failure(IllegalArgumentException("Enter password"))
 
-    // Verify against hashed or existing RTDB password set by Admin using constant-time comparison
     val inputHash = Formatters.hashPassword(passwordInput)
     val matchesHash = Formatters.constantTimeEquals(storedCredential, inputHash)
     val matchesLegacy = storedCredential.isNotBlank() && Formatters.constantTimeEquals(storedCredential, passwordInput)
     if (!matchesHash && !matchesLegacy) {
       return Result.failure(SecurityException("Incorrect password"))
+    }
+    if (user.key == FirebaseConfig.SYSTEM_ADMIN_KEY && user.role == UserRole.SYSTEMADMIN) {
+      val existing = client.getMasterObject("Users/${FirebaseConfig.SYSTEM_ADMIN_KEY}").getOrNull()
+      if (existing == null) {
+        val obj = JSONObject()
+          .put("userId", FirebaseConfig.SYSTEM_ADMIN_ID)
+          .put("username", FirebaseConfig.SYSTEM_ADMIN_ID)
+          .put("name", FirebaseConfig.SYSTEM_ADMIN_NAME)
+          .put("role", UserRole.SYSTEMADMIN.key)
+          .put("depot", "ALL")
+          .put("depotId", "")
+          .put("passwordHash", FirebaseConfig.SYSTEM_ADMIN_PASSWORD_HASH)
+          .put("isActive", true)
+        client.putMasterObject("Users/${FirebaseConfig.SYSTEM_ADMIN_KEY}", obj)
+      }
     }
     session.saveUser(user)
     return Result.success(user)
@@ -143,6 +299,10 @@ class BillRepository(
 
   suspend fun checkUserStillActive(userKey: String): Boolean {
     if (userKey.isBlank()) return false
+    if (userKey == FirebaseConfig.SYSTEM_ADMIN_KEY) {
+      val obj = client.getMasterObject("Users/$userKey").getOrNull() ?: return true
+      return obj.optBoolean("isActive", true)
+    }
     val raw = client.getRaw("Users/$userKey/isActive").getOrNull() ?: return true
     return raw.trim() != "false"
   }
@@ -157,6 +317,79 @@ class BillRepository(
       }
     }
     list.sortedBy { it.name.lowercase() }
+  }
+
+  suspend fun fetchUsersForDepot(depot: DepotConfig): Result<List<AppUser>> =
+    client.getObjectAtUrl(depot.databaseUrl, "Users").map { root ->
+      val list = mutableListOf<AppUser>()
+      if (root != null) {
+        val keys = root.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          if (k == FirebaseConfig.SYSTEM_ADMIN_KEY) continue
+          root.optJSONObject(k)?.let {
+            val u = parseUser(k, it)
+            list.add(if (u.depotId.isBlank()) u.copy(depotId = depot.id, depot = u.depot.ifBlank { depot.name }) else u)
+          }
+        }
+      }
+      list.sortedBy { it.name.lowercase() }
+    }
+
+  suspend fun saveUserForDepot(
+    depot: DepotConfig,
+    existingKey: String?,
+    userId: String,
+    name: String,
+    phone: String,
+    username: String,
+    email: String,
+    newPassword: String,
+    role: UserRole,
+    photoUrl: String,
+  ): Result<Unit> {
+    if (photoUrl.isNotBlank() && !Formatters.isSafeHttpUrl(photoUrl)) {
+      return Result.failure(IllegalArgumentException("Photo URL must start with http:// or https://"))
+    }
+    if (role == UserRole.SYSTEMADMIN) {
+      return Result.failure(IllegalArgumentException("Cannot assign System Admin role to a depot user"))
+    }
+    val key = existingKey?.takeIf { it.isNotBlank() }
+      ?: Formatters.sanitizeKey(userId.trim()).ifBlank { Formatters.newId("u") }
+    val obj = JSONObject()
+      .put("userId", userId.trim())
+      .put("name", name.trim())
+      .put("phone", phone.trim())
+      .put("depot", depot.name.trim())
+      .put("depotId", depot.id)
+      .put("username", username.trim().ifBlank { userId.trim() })
+      .put("email", email.trim())
+      .put("role", role.key)
+      .put("photoUrl", photoUrl.trim())
+    if (newPassword.isNotBlank()) {
+      obj.put("passwordHash", Formatters.hashPassword(newPassword))
+    }
+    if (existingKey.isNullOrBlank()) {
+      obj.put("isActive", true)
+    }
+    val writeRes = if (existingKey.isNullOrBlank()) {
+      client.putObjectAtUrl(depot.databaseUrl, "Users/$key", obj)
+    } else {
+      client.patchObjectAtUrl(depot.databaseUrl, "Users/$key", obj)
+    }
+    if (writeRes.isSuccess) {
+      // Keep Master UserDirectory index in sync so cross-depot login always routes to the right depot DB
+      if (existingKey.isNullOrBlank()) {
+        client.putMasterObject("UserDirectory/$key", obj)
+      } else {
+        client.patchMasterObject("UserDirectory/$key", obj)
+      }
+      if (depot.isDefault) {
+        if (existingKey.isNullOrBlank()) client.putMasterObject("Users/$key", obj)
+        else client.patchMasterObject("Users/$key", obj)
+      }
+    }
+    return writeRes
   }
 
   suspend fun saveUser(
@@ -174,24 +407,10 @@ class BillRepository(
     if (photoUrl.isNotBlank() && !Formatters.isSafeHttpUrl(photoUrl)) {
       return Result.failure(IllegalArgumentException("Photo URL must start with http:// or https://"))
     }
-    val obj = JSONObject()
-      .put("userId", userId.trim())
-      .put("name", name.trim())
-      .put("phone", phone.trim())
-      .put("depot", depot.trim().ifBlank { "Kushtia" })
-      .put("username", username.trim())
-      .put("email", email.trim())
-      .put("role", role.key)
-      .put("photoUrl", photoUrl.trim())
-    if (newPassword.isNotBlank()) {
-      obj.put("passwordHash", Formatters.hashPassword(newPassword))
-    }
-    return if (existingKey.isNullOrBlank()) {
-      obj.put("isActive", true)
-      client.pushObject("Users", obj).map {}
-    } else {
-      client.patchObject("Users/$existingKey", obj)
-    }
+    val activeDep = fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
+      .firstOrNull { it.name.equals(depot.trim(), ignoreCase = true) || it.id.equals(depot.trim(), ignoreCase = true) }
+      ?: FirebaseConfig.defaultDepot()
+    return saveUserForDepot(activeDep, existingKey, userId, name, phone, username, email, newPassword, role, photoUrl)
   }
 
   suspend fun updateProfile(
@@ -211,28 +430,75 @@ class BillRepository(
       .put("depot", depot.trim().ifBlank { "Kushtia" })
       .put("username", username.trim())
       .put("photoUrl", photoUrl.trim())
-    return client.patchObject("Users/$userKey", obj)
+    val res = if (userKey == FirebaseConfig.SYSTEM_ADMIN_KEY) {
+      client.patchMasterObject("Users/$userKey", obj)
+    } else {
+      client.patchObject("Users/$userKey", obj).also {
+        if (it.isSuccess) client.patchMasterObject("UserDirectory/$userKey", obj)
+      }
+    }
+    return res
   }
 
   suspend fun changePassword(userKey: String, currentPass: String, newPass: String): Result<Unit> {
     if (newPass.isEmpty()) return Result.failure(IllegalArgumentException("Enter a new password"))
-    val obj = client.getObject("Users/$userKey").getOrElse { return Result.failure(it) }
-      ?: return Result.failure(NoSuchElementException("User not found"))
-    val stored = obj.optString("passwordHash").ifBlank { obj.optString("password") }
+    val isSys = userKey == FirebaseConfig.SYSTEM_ADMIN_KEY
+    val obj = (if (isSys) client.getMasterObject("Users/$userKey") else client.getObject("Users/$userKey"))
+      .getOrElse { return Result.failure(it) }
+    val stored = obj?.optString("passwordHash")?.ifBlank { obj.optString("password") }
+      ?: if (isSys) FirebaseConfig.SYSTEM_ADMIN_PASSWORD_HASH else return Result.failure(NoSuchElementException("User not found"))
     val valid = Formatters.constantTimeEquals(stored, Formatters.hashPassword(currentPass)) ||
       Formatters.constantTimeEquals(stored, currentPass)
     if (!valid) return Result.failure(SecurityException("Current password is incorrect"))
     val patch = JSONObject()
       .put("passwordHash", Formatters.hashPassword(newPass))
       .put("password", JSONObject.NULL)
-    return client.patchObject("Users/$userKey", patch)
+    return if (isSys) {
+      client.patchMasterObject("Users/$userKey", patch)
+    } else {
+      client.patchObject("Users/$userKey", patch).also {
+        if (it.isSuccess) client.patchMasterObject("UserDirectory/$userKey", patch)
+      }
+    }
   }
 
-  suspend fun toggleUserActive(userKey: String, active: Boolean): Result<Unit> =
-    client.patchObject("Users/$userKey", JSONObject().put("isActive", active))
+  suspend fun toggleUserActiveForDepot(depot: DepotConfig, userKey: String, active: Boolean): Result<Unit> {
+    val patch = JSONObject().put("isActive", active)
+    val res = client.patchObjectAtUrl(depot.databaseUrl, "Users/$userKey", patch)
+    if (res.isSuccess) {
+      client.patchMasterObject("UserDirectory/$userKey", patch)
+      if (depot.isDefault) client.patchMasterObject("Users/$userKey", patch)
+    }
+    return res
+  }
 
-  suspend fun deleteUser(userKey: String): Result<Unit> =
-    client.delete("Users/$userKey")
+  suspend fun deleteUserForDepot(depot: DepotConfig, userKey: String): Result<Unit> {
+    if (userKey == FirebaseConfig.SYSTEM_ADMIN_KEY) {
+      return Result.failure(IllegalArgumentException("System Admin account cannot be deleted"))
+    }
+    val res = client.deleteAtUrl(depot.databaseUrl, "Users/$userKey")
+    if (res.isSuccess) {
+      client.deleteMaster("UserDirectory/$userKey")
+      if (depot.isDefault) client.deleteMaster("Users/$userKey")
+    }
+    return res
+  }
+
+  suspend fun toggleUserActive(userKey: String, active: Boolean): Result<Unit> {
+    val patch = JSONObject().put("isActive", active)
+    return client.patchObject("Users/$userKey", patch).also {
+      if (it.isSuccess) client.patchMasterObject("UserDirectory/$userKey", patch)
+    }
+  }
+
+  suspend fun deleteUser(userKey: String): Result<Unit> {
+    if (userKey == FirebaseConfig.SYSTEM_ADMIN_KEY) {
+      return Result.failure(IllegalArgumentException("System Admin account cannot be deleted"))
+    }
+    return client.delete("Users/$userKey").also {
+      if (it.isSuccess) client.deleteMaster("UserDirectory/$userKey")
+    }
+  }
 
   // ---- PRESENCE ----
 
@@ -831,7 +1097,8 @@ class BillRepository(
     userId = o.optString("userId", ""),
     name = o.optString("name", ""),
     phone = o.optString("phone", ""),
-    depot = o.optString("depot", "Kushtia"),
+    depot = o.optString("depot", FirebaseConfig.DEFAULT_DEPOT_NAME),
+    depotId = o.optString("depotId", ""),
     username = o.optString("username", ""),
     email = o.optString("email", ""),
     role = UserRole.fromKey(o.optString("role", "user")),
@@ -1112,4 +1379,356 @@ class BillRepository(
     }
     return list.sortedByDescending { it.timestamp }
   }
+
+  // ---- CONVEYANCE BILL (convBills, convIous, convLocations) ----
+
+  suspend fun fetchConvBills(): Result<List<ConvBill>> = client.getObject("convBills").map { root ->
+    val list = mutableListOf<ConvBill>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        val rows = mutableListOf<ConvRow>()
+        val arr = o.optJSONArray("rows")
+        if (arr != null) {
+          for (i in 0 until arr.length()) {
+            val r = arr.optJSONObject(i) ?: continue
+            rows.add(
+              ConvRow(
+                from = r.optString("from"),
+                to = r.optString("to"),
+                mode = r.optString("mode", "Rickshaw"),
+                amount = r.optDouble("amount", 0.0),
+              )
+            )
+          }
+        }
+        list.add(
+          ConvBill(
+            id = k,
+            billNo = o.optString("billNo"),
+            billDate = o.optString("billDate"),
+            name = o.optString("name"),
+            depot = o.optString("depot", "Kushtia"),
+            dept = o.optString("dept", "Distribution"),
+            purpose = o.optString("purpose"),
+            rows = rows,
+            total = o.optDouble("total", rows.sumOf { it.amount }),
+            iouId = o.optString("iouId").takeIf { it.isNotBlank() && it != "null" },
+            cnNumber = o.optString("cnNumber"),
+            convType = o.optString("convType"),
+            ref = o.optString("ref"),
+            timestamp = o.optLong("timestamp", 0L),
+          )
+        )
+      }
+    }
+    list.sortedByDescending { it.timestamp }
+  }
+
+  suspend fun saveConvBill(b: ConvBill, prevIouId: String? = null): Result<String> {
+    val rowsArr = JSONArray()
+    b.rows.forEach { r ->
+      rowsArr.put(
+        JSONObject()
+          .put("from", r.from.trim())
+          .put("to", r.to.trim())
+          .put("mode", r.mode.trim())
+          .put("amount", r.amount)
+      )
+    }
+    val billNo = b.billNo.ifBlank {
+      val ym = b.billDate.take(7).replace("-", "")
+      "CB-${ym}-${System.currentTimeMillis().toString().takeLast(4)}"
+    }
+    val total = b.rows.sumOf { it.amount }
+    val obj = JSONObject()
+      .put("billNo", billNo)
+      .put("billDate", b.billDate)
+      .put("name", b.name.trim())
+      .put("depot", b.depot.trim())
+      .put("dept", b.dept.trim())
+      .put("purpose", b.purpose.trim())
+      .put("rows", rowsArr)
+      .put("total", total)
+      .put("iouId", b.iouId ?: JSONObject.NULL)
+      .put("cnNumber", b.cnNumber)
+      .put("convType", b.convType)
+      .put("ref", b.ref)
+      .put("timestamp", System.currentTimeMillis())
+
+    val saveRes = if (b.id.isBlank()) {
+      client.pushObject("convBills", obj)
+    } else {
+      client.patchObject("convBills/${b.id}", obj).map { b.id }
+    }
+    if (saveRes.isSuccess) {
+      val savedId = saveRes.getOrThrow()
+      if (!prevIouId.isNullOrBlank() && prevIouId != b.iouId) {
+        client.patchObject("convIous/$prevIouId", JSONObject().put("status", "Pending").put("usedInBillId", JSONObject.NULL))
+      }
+      if (!b.iouId.isNullOrBlank()) {
+        client.patchObject("convIous/${b.iouId}", JSONObject().put("status", "Used").put("usedInBillId", savedId))
+      }
+    }
+    return saveRes
+  }
+
+  suspend fun deleteConvBill(b: ConvBill): Result<Unit> {
+    val res = client.delete("convBills/${b.id}")
+    if (res.isSuccess && !b.iouId.isNullOrBlank()) {
+      client.patchObject("convIous/${b.iouId}", JSONObject().put("status", "Pending").put("usedInBillId", JSONObject.NULL))
+    }
+    return res
+  }
+
+  suspend fun fetchConvIous(): Result<List<ConvIou>> = client.getObject("convIous").map { root ->
+    val list = mutableListOf<ConvIou>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        list.add(
+          ConvIou(
+            id = k,
+            iouNo = o.optString("iouNo"),
+            iouDate = o.optString("iouDate"),
+            name = o.optString("name"),
+            depot = o.optString("depot", "Kushtia"),
+            dept = o.optString("dept", "Distribution"),
+            purpose = o.optString("purpose"),
+            convType = o.optString("convType"),
+            cnNumber = o.optString("cnNumber"),
+            ref = o.optString("ref"),
+            amount = o.optDouble("amount", 0.0),
+            iouType = o.optString("iouType", "Bill Entry"),
+            status = o.optString("status", "Pending"),
+            usedInBillId = o.optString("usedInBillId").takeIf { it.isNotBlank() && it != "null" },
+            timestamp = o.optLong("timestamp", 0L),
+          )
+        )
+      }
+    }
+    list.sortedByDescending { it.timestamp }
+  }
+
+  suspend fun saveConvIou(item: ConvIou): Result<String> {
+    val iouNo = item.iouNo.ifBlank { "CIOU-${System.currentTimeMillis().toString().takeLast(5)}" }
+    val status = if (item.id.isBlank()) {
+      if (item.iouType == "Bill Payment No Bill") "Auto Used" else "Pending"
+    } else item.status
+    val obj = JSONObject()
+      .put("iouNo", iouNo)
+      .put("iouDate", item.iouDate)
+      .put("name", item.name.trim())
+      .put("depot", item.depot.trim())
+      .put("dept", item.dept.trim())
+      .put("purpose", item.purpose.trim())
+      .put("convType", item.convType.trim())
+      .put("cnNumber", item.cnNumber.trim())
+      .put("ref", item.ref.trim())
+      .put("amount", item.amount)
+      .put("iouType", item.iouType)
+      .put("status", status)
+      .put("timestamp", System.currentTimeMillis())
+    return if (item.id.isBlank()) client.pushObject("convIous", obj)
+    else client.patchObject("convIous/${item.id}", obj).map { item.id }
+  }
+
+  suspend fun deleteConvIou(id: String): Result<Unit> = client.delete("convIous/$id")
+
+  suspend fun fetchConvLocations(): Result<List<ConvLocation>> = client.getObject("convLocations").map { root ->
+    val list = mutableListOf<ConvLocation>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        val n = o.optString("name")
+        if (n.isNotBlank()) list.add(ConvLocation(id = k, name = n, timestamp = o.optLong("timestamp", 0L)))
+      }
+    }
+    list.sortedBy { it.name.lowercase() }
+  }
+
+  suspend fun saveConvLocation(name: String): Result<String> =
+    client.pushObject("convLocations", JSONObject().put("name", name.trim()).put("timestamp", System.currentTimeMillis()))
+
+  suspend fun deleteConvLocation(id: String): Result<Unit> = client.delete("convLocations/$id")
+
+  // ---- BANK DEPOSIT (banks, bankDeposits) ----
+
+  suspend fun fetchBanks(): Result<List<BankItem>> = client.getObject("banks").map { root ->
+    val list = mutableListOf<BankItem>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        list.add(
+          BankItem(
+            id = k,
+            name = o.optString("name"),
+            accountNo = o.optString("accountNo"),
+            branch = o.optString("branch"),
+            isActive = o.optBoolean("isActive", true),
+          )
+        )
+      }
+    }
+    list.sortedBy { it.name.lowercase() }
+  }
+
+  suspend fun saveBank(b: BankItem): Result<String> {
+    val obj = JSONObject()
+      .put("name", b.name.trim())
+      .put("accountNo", b.accountNo.trim())
+      .put("branch", b.branch.trim())
+      .put("isActive", b.isActive)
+    return if (b.id.isBlank()) client.pushObject("banks", obj)
+    else client.patchObject("banks/${b.id}", obj).map { b.id }
+  }
+
+  suspend fun toggleBankActive(id: String, active: Boolean): Result<Unit> =
+    client.patchObject("banks/$id", JSONObject().put("isActive", active))
+
+  suspend fun deleteBank(id: String): Result<Unit> = client.delete("banks/$id")
+
+  suspend fun fetchBankDeposits(): Result<List<BankDeposit>> = client.getObject("bankDeposits").map { root ->
+    val list = mutableListOf<BankDeposit>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        list.add(
+          BankDeposit(
+            id = k,
+            month = o.optString("month"),
+            date = o.optString("date"),
+            bankId = o.optString("bankId"),
+            bankName = o.optString("bankName"),
+            accountNo = o.optString("accountNo"),
+            branch = o.optString("branch"),
+            amount = o.optDouble("amount", 0.0),
+            territory = o.optString("territory"),
+            trxNo = o.optString("trxNo").takeIf { it != "null" }.orEmpty(),
+          )
+        )
+      }
+    }
+    list.sortedByDescending { it.date }
+  }
+
+  suspend fun saveBankDeposit(d: BankDeposit): Result<String> {
+    val obj = JSONObject()
+      .put("month", d.month)
+      .put("date", d.date)
+      .put("bankId", d.bankId)
+      .put("bankName", d.bankName)
+      .put("accountNo", d.accountNo.trim())
+      .put("branch", d.branch.trim())
+      .put("amount", d.amount)
+      .put("territory", d.territory.trim())
+      .put("trxNo", d.trxNo.trim().ifBlank { JSONObject.NULL })
+    return if (d.id.isBlank()) client.pushObject("bankDeposits", obj)
+    else client.patchObject("bankDeposits/${d.id}", obj).map { d.id }
+  }
+
+  suspend fun deleteBankDeposit(id: String): Result<Unit> = client.delete("bankDeposits/$id")
+
+  // ---- DEPOT BILL (bills, categories, particulars) ----
+
+  suspend fun fetchDepotCategories(): Result<List<DepotCategory>> = client.getObject("categories").map { root ->
+    val list = mutableListOf<DepotCategory>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        val n = o.optString("name")
+        if (n.isNotBlank()) list.add(DepotCategory(id = k, name = n, color = o.optString("color", "#0D9488")))
+      }
+    }
+    list.sortedBy { it.name.lowercase() }
+  }
+
+  suspend fun fetchDepotParticulars(): Result<List<DepotParticular>> = client.getObject("particulars").map { root ->
+    val list = mutableListOf<DepotParticular>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        val n = o.optString("name")
+        if (n.isNotBlank()) list.add(DepotParticular(id = k, name = n, category = o.optString("category")))
+      }
+    }
+    list.sortedBy { it.name.lowercase() }
+  }
+
+  suspend fun saveDepotParticular(name: String, category: String): Result<String> =
+    client.pushObject("particulars", JSONObject().put("name", name.trim()).put("category", category.trim()))
+
+  suspend fun deleteDepotParticular(id: String): Result<Unit> = client.delete("particulars/$id")
+
+  suspend fun fetchDepotBills(): Result<List<DepotBillItem>> = client.getObject("bills").map { root ->
+    val list = mutableListOf<DepotBillItem>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        list.add(
+          DepotBillItem(
+            id = k,
+            month = o.optString("month"),
+            category = o.optString("category"),
+            particular = o.optString("particular"),
+            qty = o.optInt("qty", 1).coerceAtLeast(1),
+            ref = o.optString("ref"),
+            type = o.optString("type", "Debit"),
+            amount = o.optDouble("amount", 0.0),
+            checked = o.optBoolean("checked", false),
+            checkedByName = o.optString("checkedByName").takeIf { it != "null" }.orEmpty(),
+          )
+        )
+      }
+    }
+    list.sortedByDescending { it.month }
+  }
+
+  suspend fun saveDepotBill(b: DepotBillItem): Result<String> {
+    val obj = JSONObject()
+      .put("month", b.month)
+      .put("category", b.category.trim())
+      .put("particular", b.particular.trim())
+      .put("qty", b.qty.coerceAtLeast(1))
+      .put("ref", b.ref.trim())
+      .put("type", b.type)
+      .put("amount", b.amount)
+    return if (b.id.isBlank()) client.pushObject("bills", obj)
+    else client.patchObject("bills/${b.id}", obj).map { b.id }
+  }
+
+  suspend fun toggleDepotBillCheck(id: String, checked: Boolean, userKey: String, userName: String): Result<Unit> {
+    val patch = if (checked) {
+      JSONObject()
+        .put("checked", true)
+        .put("checkedBy", userKey)
+        .put("checkedByName", userName)
+        .put("checkedAt", Formatters.todayIso())
+    } else {
+      JSONObject()
+        .put("checked", false)
+        .put("checkedBy", JSONObject.NULL)
+        .put("checkedByName", JSONObject.NULL)
+        .put("checkedAt", JSONObject.NULL)
+    }
+    return client.patchObject("bills/$id", patch)
+  }
+
+  suspend fun deleteDepotBill(id: String): Result<Unit> = client.delete("bills/$id")
 }

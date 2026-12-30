@@ -19,6 +19,7 @@ class SessionManager(context: Context) {
       .put("name", user.name)
       .put("phone", user.phone)
       .put("depot", user.depot)
+      .put("depotId", user.depotId)
       .put("username", user.username)
       .put("email", user.email)
       .put("role", user.role.key)
@@ -36,7 +37,8 @@ class SessionManager(context: Context) {
         userId = o.optString("userId"),
         name = o.optString("name"),
         phone = o.optString("phone"),
-        depot = o.optString("depot", "Kushtia"),
+        depot = o.optString("depot", FirebaseConfig.DEFAULT_DEPOT_NAME),
+        depotId = o.optString("depotId", ""),
         username = o.optString("username"),
         email = o.optString("email"),
         role = UserRole.fromKey(o.optString("role")),
@@ -46,17 +48,42 @@ class SessionManager(context: Context) {
     }.getOrNull()
   }
 
+  fun saveActiveDepot(depotId: String, databaseUrl: String) {
+    prefs.edit()
+      .putString(KEY_ACTIVE_DEPOT_ID, depotId)
+      .putString(KEY_ACTIVE_DEPOT_URL, FirebaseConfig.normalizeDatabaseUrl(databaseUrl))
+      .apply()
+  }
+
+  fun loadActiveDepotId(): String = prefs.getString(KEY_ACTIVE_DEPOT_ID, FirebaseConfig.DEFAULT_DEPOT_ID).orEmpty()
+    .ifBlank { FirebaseConfig.DEFAULT_DEPOT_ID }
+
+  fun loadActiveDepotUrl(): String = prefs.getString(KEY_ACTIVE_DEPOT_URL, FirebaseConfig.DATABASE_URL).orEmpty()
+    .ifBlank { FirebaseConfig.DATABASE_URL }
+
   fun clearUser() {
     prefs.edit().remove(KEY_USER).apply()
   }
 
   fun saveCache(key: String, json: String) {
-    prefs.edit().putString("cache_$key", json).apply()
+    val depotPrefix = loadActiveDepotId()
+    prefs.edit().putString("cache_${depotPrefix}_$key", json).apply()
   }
 
-  fun loadCache(key: String): String? = prefs.getString("cache_$key", null)
+  fun loadCache(key: String): String? {
+    val depotPrefix = loadActiveDepotId()
+    return prefs.getString("cache_${depotPrefix}_$key", null)
+  }
+
+  fun clearDepotCaches() {
+    val editor = prefs.edit()
+    prefs.all.keys.filter { it.startsWith("cache_") }.forEach { editor.remove(it) }
+    editor.apply()
+  }
 
   companion object {
     private const val KEY_USER = "auth_user_v2"
+    private const val KEY_ACTIVE_DEPOT_ID = "active_depot_id_v1"
+    private const val KEY_ACTIVE_DEPOT_URL = "active_depot_url_v1"
   }
 }

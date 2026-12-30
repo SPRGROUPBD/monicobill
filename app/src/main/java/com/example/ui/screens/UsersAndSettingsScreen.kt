@@ -120,13 +120,17 @@ fun UsersManagementScreen(
             OutlinedTextField(userId, { userId = it }, label = { Text("User ID *") }, placeholder = { Text("DA-001") }, singleLine = true, modifier = Modifier.weight(0.9f))
             OutlinedTextField(name, { name = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.weight(1.3f))
           }
+          val depotNames = remember(state.depots, state.activeDepot) {
+            state.depots.map { it.name }.ifEmpty { listOf(state.activeDepot.name) }.distinct()
+          }
+          val assignableRoles = remember { UserRole.entries.filter { it != UserRole.SYSTEMADMIN } }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(phone, { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
-            DropdownField("Depot", depot, listOf("Kushtia", "Other"), { depot = it }, Modifier.weight(0.9f))
+            DropdownField("Depot", depot, depotNames, { depot = it }, Modifier.weight(0.9f))
           }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(username, { username = it }, label = { Text("Username *") }, singleLine = true, modifier = Modifier.weight(1f))
-            DropdownField("Role", role.label, UserRole.entries.map { it.label }, { lbl -> role = UserRole.entries.first { it.label == lbl } }, Modifier.weight(1f))
+            DropdownField("Role", role.label, assignableRoles.map { it.label }, { lbl -> role = assignableRoles.firstOrNull { it.label == lbl } ?: UserRole.USER }, Modifier.weight(1f))
           }
           OutlinedTextField(
             password,
@@ -186,12 +190,14 @@ fun UsersManagementScreen(
                 IconButton(onClick = {
                   editingKey = u.key; userId = u.userId; name = u.name; phone = u.phone
                   depot = u.depot; username = u.username; email = u.email; password = ""
-                  role = u.role; photoUrl = u.photoUrl
+                  role = if (u.role == UserRole.SYSTEMADMIN) UserRole.ADMIN else u.role; photoUrl = u.photoUrl
                 }) { Icon(Icons.Rounded.Edit, contentDescription = "Edit user", tint = AmberWarn) }
                 IconButton(onClick = { onToggleActive(u) }) {
                   Icon(if (u.isActive) Icons.Rounded.Lock else Icons.Rounded.LockOpen, contentDescription = "Toggle active", tint = if (u.isActive) AmberWarn else EmeraldOk)
                 }
-                IconButton(onClick = { deleteTarget = u }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete user", tint = CrimsonErr) }
+                if (u.role != UserRole.SYSTEMADMIN) {
+                  IconButton(onClick = { deleteTarget = u }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete user", tint = CrimsonErr) }
+                }
               }
             }
           }
