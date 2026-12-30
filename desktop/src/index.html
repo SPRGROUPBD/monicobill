@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https: wss: data: blob:; connect-src 'self' https: wss: data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; img-src 'self' https: http: data: blob:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https: wss: data: blob:; connect-src 'self' https: wss: data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; img-src 'self' https: http: data: blob:; frame-src 'self' about: data: blob:;" />
   <title>Monico Bill Manager — Kushtia Depot</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -221,9 +221,8 @@
       </div>
 
       <div id="authError" style="color:#DC2626;font-size:12.5px;font-weight:600;margin-top:10px;"></div>
-      <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;font-size:12px;">
-        <span style="color:#64748B;">Firebase: <strong class="mono">bill-managment-system-9eb4b</strong></span>
-        <button class="btn btn-outline btn-sm" onclick="openBootstrapModal()">First-Time Admin Setup</button>
+      <div style="margin-top:14px;text-align:center;font-size:12px;color:#64748B;">
+        Connected to <strong class="mono">bill-managment-system-9eb4b</strong><span id="appVersionBadge"></span>
       </div>
     </div>
   </div>
@@ -271,8 +270,13 @@
       appId: "1:892965689484:web:0dff1de9620845dfd643a9"
     };
 
-    firebase.initializeApp(FIREBASE_CONFIG);
-    const db = firebase.database();
+    let db = null;
+    try {
+      if (typeof firebase !== 'undefined' && firebase.initializeApp) {
+        firebase.initializeApp(FIREBASE_CONFIG);
+        db = firebase.database();
+      }
+    } catch {}
     const RTDB_URL = FIREBASE_CONFIG.databaseURL.replace(/\/$/, '');
 
     const ADDRESS = '0004-01, Dr Anowarul Korim Sarok, Kanabiler More, Jugiya, Kushtia-7000';
@@ -540,18 +544,40 @@
         }
       } catch {}
     }
-    async function fetchUsersMap() {
-      // Try Firebase REST first (instant & reliable on Windows EXE), fall back to RTDB SDK
+    function withTimeout(promise, ms, label = 'Request timed out') {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error(label)), ms)),
+      ]);
+    }
+    async function fetchJsonWithTimeout(url, ms = 7000) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), ms);
       try {
-        const res = await fetch(`${RTDB_URL}/Users.json`, { cache: 'no-store' });
-        if (res.ok) {
-          const json = await res.json();
-          if (json && typeof json === 'object') return json;
-          return {};
+        const res = await fetch(url, { cache: 'no-store', signal: ctrl.signal });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
         }
-      } catch {}
-      const snap = await db.ref('Users').once('value');
-      return snap.val() || {};
+        return await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    async function fetchUsersMap() {
+      // 1. Fast REST call with timeout (never hangs in Electron EXE)
+      try {
+        const json = await fetchJsonWithTimeout(`${RTDB_URL}/Users.json`, 7000);
+        return json && typeof json === 'object' ? json : {};
+      } catch (restErr) {
+        // 2. Bounded RTDB SDK fallback if available
+        if (db) {
+          try {
+            const snap = await withTimeout(db.ref('Users').once('value'), 6000, 'Firebase connection timed out');
+            return snap.val() || {};
+          } catch {}
+        }
+        throw restErr;
+      }
     }
     function findUserInMap(all, query) {
       const q = String(query || '').trim().toLowerCase();
@@ -574,6 +600,8 @@
       state.lookupUser = null;
       const status = document.getElementById('loginLookupStatus');
       if (!val.trim()) { status.textContent = ''; return; }
+      status.style.color = '#64748B';
+      status.style.fontWeight = '400';
       status.textContent = 'Searching user...';
       lookupTimer = setTimeout(async () => {
         try {
@@ -608,9 +636,9 @@
       try {
         let u = state.lookupUser;
         if (!u || (
-          String(u.userId || '').toLowerCase() !== rawId.toLowerCase() &&
-          String(u.username || '').toLowerCase() !== rawId.toLowerCase() &&
-          String(u.key || '').toLowerCase() !== rawId.toLowerCase()
+          String(u.userId || '').trim().toLowerCase() !== rawId.toLowerCase() &&
+          String(u.username || '').trim().toLowerCase() !== rawId.toLowerCase() &&
+          String(u.key || '').trim().toLowerCase() !== rawId.toLowerCase()
         )) {
           const all = await fetchUsersMap();
           u = findUserInMap(all, rawId);
@@ -630,8 +658,11 @@
         const okHash = storedHash && safeEqual(storedHash, hashed);
         const okLegacy = storedLegacy && safeEqual(storedLegacy, pass);
         if (okHash || okLegacy) {
-          if (!storedHash && storedLegacy) {
-            try { await db.ref('Users/' + u.key).update({ passwordHash: hashed }); } catch {}
+          // Non-blocking background migration so Sign In never hangs
+          if (!storedHash && storedLegacy && db) {
+            setTimeout(() => {
+              try { db.ref('Users/' + u.key).update({ passwordHash: hashed }).catch(() => {}); } catch {}
+            }, 200);
           }
           saveSession(u);
           enterApp();
@@ -645,46 +676,9 @@
         btn.textContent = 'Sign In';
       }
     }
-    function openBootstrapModal() {
-      showModal('First-Time Admin Setup', `
-        <p style="font-size:12.5px;color:#475569;margin-bottom:10px;">Creates the initial Admin account only if the database has no users yet.</p>
-        <div class="grid">
-          <div><label>User ID *</label><input id="bsId" placeholder="ADMIN-01" /></div>
-          <div><label>Full Name *</label><input id="bsName" placeholder="Full Name" /></div>
-          <div><label>Phone</label><input id="bsPhone" /></div>
-          <div><label>Depot</label><input id="bsDepot" value="Kushtia" /></div>
-          <div><label>Password *</label><input id="bsPass" type="password" placeholder="Set any password" /></div>
-        </div>
-        <button class="btn btn-teal" style="width:100%;" onclick="submitBootstrap()">Create Initial Admin</button>
-      `);
-    }
-    async function submitBootstrap() {
-      const uid = document.getElementById('bsId').value.trim();
-      const name = document.getElementById('bsName').value.trim();
-      const phone = document.getElementById('bsPhone').value.trim();
-      const depot = document.getElementById('bsDepot').value.trim() || 'Kushtia';
-      const pass = document.getElementById('bsPass').value;
-      if (!uid || !name || !pass) { toast('Fill ID, Name, and Password', true); return; }
-      try {
-        const all = await fetchUsersMap();
-        if (all && Object.keys(all).length > 0) {
-          toast('Admin already exists. Use normal login.', true); closeModal(); return;
-        }
-        const key = sanitizeKey(uid);
-        const hash = await sha256Hex(pass);
-        const rec = { userId: uid, name, phone, depot, username: uid, role: 'superadmin', isActive: true, passwordHash: hash };
-        await db.ref('Users/' + key).set(rec);
-        closeModal();
-        saveSession({ key, ...rec });
-        enterApp();
-        toast('Initial admin created!');
-      } catch (e) {
-        toast('Setup failed: ' + cleanErr(e), true);
-      }
-    }
     async function logout() {
-      if (state.currentUser) {
-        try { await db.ref('OnlineUsers/' + state.currentUser.key).remove(); } catch {}
+      if (state.currentUser && db) {
+        try { db.ref('OnlineUsers/' + state.currentUser.key).remove().catch(() => {}); } catch {}
       }
       sessionStorage.removeItem('monico_session');
       state.currentUser = null;
@@ -725,21 +719,66 @@
       document.getElementById('appView').classList.remove('hidden');
       const u = state.currentUser;
       document.getElementById('userLabel').textContent = u.name;
-      document.getElementById('topRoleSubtitle').textContent = `Kushtia Depot • ${u.role.toUpperCase()}`;
+      document.getElementById('topRoleSubtitle').textContent = `Kushtia Depot • ${String(u.role || 'user').toUpperCase()}`;
       const canOffice = u.role === 'admin' || u.role === 'superadmin';
       document.getElementById('suiteSwitch').classList.toggle('hidden', !canOffice);
       state.suite = 'delivery';
       state.tab = 'delivery_dashboard';
-      db.ref('OnlineUsers/' + u.key).set({ name: u.name, role: u.role, lastOnline: Date.now() });
-      db.ref('OnlineUsers/' + u.key).onDisconnect().remove();
-      attachListeners();
-      ensureHolidays(new Date().getFullYear()).then(() => render());
+      if (db) {
+        try {
+          db.ref('OnlineUsers/' + u.key).set({ name: u.name, role: u.role, lastOnline: Date.now() }).catch(() => {});
+          db.ref('OnlineUsers/' + u.key).onDisconnect().remove();
+        } catch {}
+        attachListeners();
+      }
       render();
+      preloadViaRest();
+      ensureHolidays(new Date().getFullYear()).then(() => render());
+    }
+    function flattenThreeLevel(root) {
+      const list = [];
+      Object.entries(root || {}).forEach(([yr, months]) => {
+        Object.entries(months || {}).forEach(([mo, das]) => {
+          Object.entries(das || {}).forEach(([daKey, recs]) => {
+            Object.entries(recs || {}).forEach(([id, v]) => {
+              if (v && typeof v === 'object') list.push({ id, year: yr, month: mo, daKey, ...v });
+            });
+          });
+        });
+      });
+      return list;
+    }
+    async function preloadViaRest() {
+      try {
+        const [users, bills, ious, tops, lunch, clean, dinner, hsab] = await Promise.all([
+          fetchJsonWithTimeout(`${RTDB_URL}/Users.json`).catch(() => null),
+          fetchJsonWithTimeout(`${RTDB_URL}/Bills.json`).catch(() => null),
+          fetchJsonWithTimeout(`${RTDB_URL}/IOU_List.json`).catch(() => null),
+          fetchJsonWithTimeout(`${RTDB_URL}/TopSheets.json`).catch(() => null),
+          fetchJsonWithTimeout(`${RTDB_URL}/lunchBills.json`).catch(() => null),
+          fetchJsonWithTimeout(`${RTDB_URL}/cleanBills.json`).catch(() => null),
+          fetchJsonWithTimeout(`${RTDB_URL}/dinnerBills.json`).catch(() => null),
+          fetchJsonWithTimeout(`${RTDB_URL}/hsabBills.json`).catch(() => null),
+        ]);
+        if (users && typeof users === 'object') state.users = users;
+        if (bills && typeof bills === 'object') state.bills = flattenThreeLevel(bills).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        if (ious && typeof ious === 'object') state.ious = flattenThreeLevel(ious).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+        if (tops && typeof tops === 'object') {
+          const ts = [];
+          Object.values(tops).forEach(m => Object.values(m || {}).forEach(r => Object.values(r || {}).forEach(x => { if (x && x.reportId) ts.push(x); })));
+          state.topSheets = ts.sort((a, b) => (b.generatedAt || 0) - (a.generatedAt || 0));
+        }
+        if (lunch && typeof lunch === 'object') state.lunchBills = Object.entries(lunch).map(([id, v]) => ({ id, ...v })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        if (clean && typeof clean === 'object') state.cleanBills = Object.entries(clean).map(([id, v]) => ({ id, ...v })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        if (dinner && typeof dinner === 'object') state.dinnerBills = Object.entries(dinner).map(([id, v]) => ({ id, ...v })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        if (hsab && typeof hsab === 'object') state.hsabBills = Object.entries(hsab).map(([id, v]) => ({ id, ...v })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        render();
+      } catch {}
     }
 
     let listenersAttached = false;
     function attachListeners() {
-      if (listenersAttached) return;
+      if (listenersAttached || !db) return;
       listenersAttached = true;
       db.ref('.info/connected').on('value', s => {
         const pill = document.getElementById('syncPill');
@@ -797,7 +836,28 @@
         });
       });
     }
-    function refreshAll() { render(); toast('Data synced with Firebase'); }
+    function isDeviceOnline() {
+      if (window.desktopApp && typeof window.desktopApp.isOnline === 'function') {
+        return Boolean(window.desktopApp.isOnline());
+      }
+      return navigator.onLine !== false;
+    }
+    function updateSyncPill(online) {
+      const pill = document.getElementById('syncPill');
+      if (!pill) return;
+      pill.textContent = online ? 'Synced' : 'Offline';
+      pill.className = 'sync-pill' + (online ? '' : ' offline');
+    }
+    async function refreshAll() {
+      if (!isDeviceOnline()) {
+        updateSyncPill(false);
+        toast('Offline — check your internet connection', true);
+        return;
+      }
+      await preloadViaRest();
+      updateSyncPill(true);
+      toast('Data synced with Firebase');
+    }
 
     // ---- Navigation ----
     function getNavItems() {
@@ -1291,19 +1351,62 @@
     async function exportAllJson() {
       const nodes = ['Bills','IOU_List','TopSheets','lunchBills','cleanBills','dinnerBills','hsabBills'];
       const payload = { exportedAt: new Date().toISOString(), project: FIREBASE_CONFIG.projectId, data: {} };
-      for (const n of nodes) { payload.data[n] = (await db.ref(n).once('value')).val() || {}; }
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `monico-backup-${todayIso()}.json`; a.click();
-      toast('Backup downloaded');
+      try {
+        for (const n of nodes) {
+          let val = null;
+          try {
+            val = await fetchJsonWithTimeout(`${RTDB_URL}/${n}.json`, 8000);
+          } catch {
+            if (db) {
+              const snap = await withTimeout(db.ref(n).once('value'), 6000, 'Backup timed out');
+              val = snap.val();
+            }
+          }
+          payload.data[n] = val || {};
+        }
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `monico-backup-${todayIso()}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast('Backup downloaded');
+      } catch (e) {
+        toast('Backup failed: ' + cleanErr(e), true);
+      }
     }
     async function restoreJson(file) {
       if (!file) return;
       try {
         const obj = JSON.parse(await file.text());
         const d = obj.data || obj;
-        for (const k of Object.keys(d)) { if (['Bills','IOU_List','TopSheets','lunchBills','cleanBills','dinnerBills','hsabBills'].includes(k)) await db.ref(k).update(d[k]); }
+        const allowed = ['Bills','IOU_List','TopSheets','lunchBills','cleanBills','dinnerBills','hsabBills'];
+        for (const k of Object.keys(d)) {
+          if (!allowed.includes(k)) continue;
+          if (db) {
+            await withTimeout(db.ref(k).update(d[k]), 10000, `Restore timed out for ${k}`);
+          } else {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 10000);
+            try {
+              const res = await fetch(`${RTDB_URL}/${k}.json`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(d[k]),
+                signal: ctrl.signal,
+              });
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+        }
+        await preloadViaRest();
         toast('Backup restored successfully');
-      } catch (e) { toast('Invalid JSON: ' + e.message, true); }
+      } catch (e) { toast('Invalid JSON: ' + cleanErr(e), true); }
     }
 
     // ---- Office Bills Views ----
@@ -1469,43 +1572,88 @@
     }
     async function delOffice(node, id) { if (confirm('Delete this voucher?')) { await db.ref(`${node}/${id}`).remove(); toast('Deleted'); } }
 
-    // ---- Safe Electron-Compatible Print via Hidden Iframe (no popup or embedded script tag) ----
+    // ---- Safe Electron-Compatible A4 Print via Hidden Off-Screen Iframe ----
     function openPrintDoc(title, bodyHtml, landscape = false) {
-      let frame = document.getElementById('printFrame');
-      if (frame) frame.remove();
-      frame = document.createElement('iframe');
+      const oldFrame = document.getElementById('printFrame');
+      if (oldFrame) oldFrame.remove();
+      const frame = document.createElement('iframe');
       frame.id = 'printFrame';
+      frame.src = 'about:blank';
+      frame.setAttribute('aria-hidden', 'true');
       frame.style.position = 'fixed';
-      frame.style.right = '0';
-      frame.style.bottom = '0';
-      frame.style.width = '0';
-      frame.style.height = '0';
+      frame.style.left = '-9999px';
+      frame.style.top = '0';
+      frame.style.width = landscape ? '297mm' : '210mm';
+      frame.style.height = landscape ? '210mm' : '297mm';
       frame.style.border = '0';
+      frame.style.opacity = '0';
+      frame.style.pointerEvents = 'none';
       document.body.appendChild(frame);
-      const doc = frame.contentDocument || frame.contentWindow.document;
+
+      const doc = frame.contentDocument || (frame.contentWindow && frame.contentWindow.document);
+      if (!doc) {
+        frame.remove();
+        toast('Unable to initialize print frame', true);
+        return;
+      }
+
       doc.open();
       doc.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
-        <style>body{font-family:Arial,sans-serif;font-size:12px;margin:14px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #000;padding:5px}th{background:#f0f0f0}.c{text-align:center}.r{text-align:right}.hdr{text-align:center;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px}.sig{display:flex;justify-content:space-between;margin-top:60px;font-weight:bold;text-align:center}.sig div{width:23%;border-top:1px solid #000;padding-top:4px}@page{size:A4 ${landscape?'landscape':'portrait'};margin:8mm}</style>
+        <style>
+          *{box-sizing:border-box}
+          body{font-family:Arial,sans-serif;font-size:12px;margin:14px;color:#000;background:#fff}
+          table{width:100%;border-collapse:collapse;margin-top:8px}
+          th,td{border:1px solid #000;padding:5px}
+          th{background:#f0f0f0}
+          .c{text-align:center}.r{text-align:right}
+          .hdr{text-align:center;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px}
+          .sig{display:flex;justify-content:space-between;margin-top:60px;font-weight:bold;text-align:center}
+          .sig div{width:23%;border-top:1px solid #000;padding-top:4px}
+          .print-page{break-after:page;page-break-after:always}
+          .print-page:last-child{break-after:auto;page-break-after:auto}
+          @page{size:A4 ${landscape ? 'landscape' : 'portrait'};margin:8mm}
+        </style>
         </head><body>${bodyHtml}</body></html>`);
       doc.close();
-      setTimeout(() => {
-        try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch { window.print(); }
-      }, 250);
+
+      let printed = false;
+      const cleanup = () => {
+        if (frame.parentNode) frame.remove();
+      };
+      const triggerPrint = () => {
+        if (printed || !frame.contentWindow) return;
+        printed = true;
+        try {
+          frame.contentWindow.onafterprint = cleanup;
+          frame.contentWindow.focus();
+          frame.contentWindow.print();
+          setTimeout(cleanup, 60000);
+        } catch {
+          cleanup();
+          toast('Print dialog could not open', true);
+        }
+      };
+
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(triggerPrint, 180)));
     }
-    function printDelivery(id) {
-      const b = state.bills.find(x => x.id === id); if (!b) return;
+    function buildDeliveryPrintHtml(b) {
       const rows = (b.expenses || []).map(e => `<tr><td>${esc(e.date)}</td><td>${esc(e.from)}</td><td>${esc(e.to)}</td><td>${esc(e.mode)}</td><td class="r">${money(e.amount)}</td><td class="r">${money(e.da)}</td><td class="r">${money(e.deduction)}</td><td class="r"><strong>${money((e.amount||0)+(e.da||0)-(e.deduction||0))}</strong></td></tr>`).join('');
-      openPrintDoc('DeliveryBill', `<div class="hdr"><h2>MONICO PHARMA LTD</h2><h4>Delivery Expense Bill — ${esc(b.depot)} Depot</h4><small>${ADDRESS}</small></div>
+      return `<div class="hdr"><h2>MONICO PHARMA LTD</h2><h4>Delivery Expense Bill — ${esc(b.depot || 'Kushtia')} Depot</h4><small>${ADDRESS}</small></div>
         <table><tr><td><b>DA:</b> ${esc(b.daName)}</td><td><b>Route:</b> ${esc(b.route)}</td><td><b>Date:</b> ${esc(b.submitDate||b.depDate)}</td></tr>
         <tr><td><b>TP Sales:</b> ${money(b.invoiceVal)}</td><td><b>Return:</b> ${money(b.returnVal)}</td><td><b>Summary:</b> ${esc(b.summaryNo)}</td></tr></table>
         <table><thead><tr><th>Date</th><th>From</th><th>To</th><th>Mode</th><th class="r">Amount</th><th class="r">DA</th><th class="r">Ded.</th><th class="r">Net</th></tr></thead><tbody>${rows}</tbody>
         <tfoot><tr><th colspan="7" class="r">Grand Total</th><th class="r">${money(b.totalAmount)}</th></tr></tfoot></table>
         <p style="margin-top:8px;"><b>In Words:</b> ${esc(takaWords(b.totalAmount))}</p>
-        <div class="sig"><div>${esc(b.daName)}<br>Prepared By</div><div>${esc(b.checkedBy||'')}<br>Checked By DIC</div><div>${esc(b.recheckedBy||'')}<br>Rechecked RSM</div><div>Approved By</div></div>`);
+        <div class="sig"><div>${esc(b.daName)}<br>Prepared By</div><div>${esc(b.checkedBy||'')}<br>Checked By DIC</div><div>${esc(b.recheckedBy||'')}<br>Rechecked RSM</div><div>Approved By</div></div>`;
+    }
+    function printDelivery(id) {
+      const b = state.bills.find(x => x.id === id); if (!b) return;
+      openPrintDoc('DeliveryBill', buildDeliveryPrintHtml(b));
     }
     function printBatchDelivery() {
       const list = state.bills.filter(b => b.status === 'green' && inMonth(b.submitDate || b.depDate, state.globalMonth)).slice(0, 10);
-      const html = list.map(b => `<div style="page-break-after:always;"><h2>MONICO PHARMA LTD — ${esc(b.daName)}</h2><p>Date: ${esc(b.submitDate)} | Route: ${esc(b.route)} | Net: ৳${money(b.totalAmount)}</p><p><b>In Words:</b> ${esc(takaWords(b.totalAmount))}</p></div>`).join('');
+      if (!list.length) { toast('No approved bills to print', true); return; }
+      const html = list.map(b => `<div class="print-page">${buildDeliveryPrintHtml(b)}</div>`).join('');
       openPrintDoc('BatchBills', html);
     }
     function printTopSheet(reportId) {
@@ -1552,6 +1700,43 @@
       </div></div>`;
     }
     function closeModal() { document.getElementById('modalRoot').innerHTML = ''; }
+
+    // ---- Desktop Quit Cleanup (OnlineUsers) & Preload Integration ----
+    window.__cleanupBeforeQuit = async () => {
+      const u = state.currentUser;
+      if (!u || !u.key) return;
+      const tasks = [];
+      if (db) {
+        try {
+          tasks.push(withTimeout(db.ref('OnlineUsers/' + u.key).remove(), 350, 'Presence timeout').catch(() => {}));
+        } catch {}
+      }
+      try {
+        tasks.push(fetch(`${RTDB_URL}/OnlineUsers/${encodeURIComponent(u.key)}.json`, {
+          method: 'DELETE',
+          keepalive: true,
+        }).catch(() => {}));
+      } catch {}
+      await Promise.allSettled(tasks);
+    };
+    window.addEventListener('beforeunload', () => {
+      if (state.currentUser && state.currentUser.key) {
+        try {
+          fetch(`${RTDB_URL}/OnlineUsers/${encodeURIComponent(state.currentUser.key)}.json`, {
+            method: 'DELETE',
+            keepalive: true,
+          }).catch(() => {});
+        } catch {}
+      }
+    });
+    window.addEventListener('online', () => updateSyncPill(true));
+    window.addEventListener('offline', () => updateSyncPill(false));
+    if (window.desktopApp && typeof window.desktopApp.getVersion === 'function') {
+      window.desktopApp.getVersion().then(ver => {
+        const badge = document.getElementById('appVersionBadge');
+        if (badge && ver) badge.textContent = ` • v${ver}`;
+      }).catch(() => {});
+    }
 
     restoreSession();
   </script>

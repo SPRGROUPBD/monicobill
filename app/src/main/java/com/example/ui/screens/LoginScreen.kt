@@ -24,13 +24,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MedicalServices
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,7 +38,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,13 +72,11 @@ fun LoginScreen(
   state: AppUiState,
   onLookupUserId: (String) -> Unit,
   onSignInUser: (String) -> Unit,
-  onBootstrapAdmin: (String, String, String, String, String, String) -> Unit,
   onRetrySync: () -> Unit,
 ) {
   var userId by remember { mutableStateOf("") }
   var password by remember { mutableStateOf("") }
   var showPassword by remember { mutableStateOf(false) }
-  var showSetupDialog by remember { mutableStateOf(false) }
 
   Box(
     modifier = Modifier
@@ -278,16 +273,6 @@ fun LoginScreen(
               Text("Sign In", fontWeight = FontWeight.Bold)
             }
           }
-
-          Spacer(Modifier.height(8.dp))
-          TextButton(
-            onClick = { showSetupDialog = true },
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-          ) {
-            Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("First-time setup? Create Admin", style = MaterialTheme.typography.labelMedium)
-          }
         }
       }
 
@@ -299,60 +284,4 @@ fun LoginScreen(
       )
     }
   }
-
-  if (showSetupDialog) {
-    FirstRunAdminDialog(
-      onDismiss = { showSetupDialog = false },
-      onCreate = { uid, name, phone, depot, mail, pwd ->
-        showSetupDialog = false
-        onBootstrapAdmin(uid, name, phone, depot, mail, pwd)
-      },
-    )
-  }
-}
-
-@Composable
-private fun FirstRunAdminDialog(
-  onDismiss: () -> Unit,
-  onCreate: (String, String, String, String, String, String) -> Unit,
-) {
-  var uid by remember { mutableStateOf("ADMIN-01") }
-  var name by remember { mutableStateOf("") }
-  var phone by remember { mutableStateOf("") }
-  var depot by remember { mutableStateOf("Kushtia") }
-  var email by remember { mutableStateOf("") }
-  var pass by remember { mutableStateOf("") }
-
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("First-Time Admin Setup", fontWeight = FontWeight.Bold) },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-          "Creates the initial Super Admin only when no users exist yet in Firebase.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedTextField(uid, { uid = it }, label = { Text("User ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(name, { name = it }, label = { Text("Full Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(phone, { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(depot, { depot = it }, label = { Text("Depot") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(
-          pass,
-          { pass = it },
-          label = { Text("Password") },
-          visualTransformation = PasswordVisualTransformation(),
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-    },
-    confirmButton = {
-      Button(
-        onClick = { onCreate(uid, name, phone, depot, "", pass) },
-        enabled = uid.isNotBlank() && name.isNotBlank() && pass.isNotEmpty(),
-      ) { Text("Create Admin") }
-    },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-  )
 }
