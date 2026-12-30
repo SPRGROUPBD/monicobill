@@ -26,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MedicalServices
 import androidx.compose.material.icons.rounded.Visibility
@@ -35,7 +34,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,13 +75,10 @@ fun LoginScreen(
   state: AppUiState,
   onLookupUserId: (String) -> Unit,
   onSignInUser: (String) -> Unit,
-  onSignInEmail: (String, String) -> Unit,
   onBootstrapAdmin: (String, String, String, String, String, String) -> Unit,
   onRetrySync: () -> Unit,
 ) {
-  var useEmailMode by remember { mutableStateOf(false) }
   var userId by remember { mutableStateOf("") }
-  var email by remember { mutableStateOf("") }
   var password by remember { mutableStateOf("") }
   var showPassword by remember { mutableStateOf(false) }
   var showSetupDialog by remember { mutableStateOf(false) }
@@ -167,91 +162,61 @@ fun LoginScreen(
           )
           Spacer(Modifier.height(14.dp))
 
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-              selected = !useEmailMode,
-              onClick = { useEmailMode = false },
-              label = { Text("User ID") },
-              leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null, modifier = Modifier.size(16.dp)) },
-            )
-            FilterChip(
-              selected = useEmailMode,
-              onClick = { useEmailMode = true },
-              label = { Text("Firebase Email") },
-              leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(16.dp)) },
-            )
-          }
-          Spacer(Modifier.height(12.dp))
+          OutlinedTextField(
+            value = userId,
+            onValueChange = {
+              userId = it
+              onLookupUserId(it)
+            },
+            label = { Text("User ID / Username") },
+            placeholder = { Text("e.g. DA-001") },
+            leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null) },
+            trailingIcon = {
+              if (state.loginLookup.isSearching) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+              }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("login_userid_input"),
+          )
 
-          if (!useEmailMode) {
-            OutlinedTextField(
-              value = userId,
-              onValueChange = {
-                userId = it
-                onLookupUserId(it)
-              },
-              label = { Text("User ID / Username") },
-              placeholder = { Text("e.g. DA-001") },
-              leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null) },
-              trailingIcon = {
-                if (state.loginLookup.isSearching) {
-                  CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                }
-              },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("login_userid_input"),
-            )
-
-            AnimatedVisibility(visible = state.loginLookup.user != null) {
-              val found = state.loginLookup.user
-              if (found != null) {
-                Surface(
-                  color = MaterialTheme.colorScheme.surfaceVariant,
-                  shape = RoundedCornerShape(14.dp),
-                  border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
+          AnimatedVisibility(visible = state.loginLookup.user != null) {
+            val found = state.loginLookup.user
+            if (found != null) {
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(top = 12.dp),
+              ) {
+                Row(
+                  modifier = Modifier.padding(12.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                  Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                  ) {
-                    UserAvatar(name = found.name, photoUrl = found.photoUrl, size = 46.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                      Text(found.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                      Text("${found.depot} Depot • ${found.userId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                      Spacer(Modifier.height(4.dp))
-                      RolePill(found.role)
-                    }
+                  UserAvatar(name = found.name, photoUrl = found.photoUrl, size = 46.dp)
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(found.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("${found.depot} Depot • ${found.userId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    RolePill(found.role)
                   }
                 }
               }
             }
+          }
 
-            if (!state.loginLookup.error.isNullOrBlank()) {
-              Text(
-                state.loginLookup.error,
-                color = CrimsonErr,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 6.dp),
-              )
-            }
-          } else {
-            OutlinedTextField(
-              value = email,
-              onValueChange = { email = it },
-              label = { Text("Email Address") },
-              leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("login_email_input"),
+          if (!state.loginLookup.error.isNullOrBlank()) {
+            Text(
+              state.loginLookup.error,
+              color = CrimsonErr,
+              style = MaterialTheme.typography.bodySmall,
+              modifier = Modifier.padding(top = 6.dp),
             )
           }
 
@@ -261,7 +226,7 @@ fun LoginScreen(
             value = password,
             onValueChange = { password = it },
             label = { Text("Password") },
-            enabled = useEmailMode || state.loginLookup.user != null,
+            enabled = state.loginLookup.user != null,
             leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
             trailingIcon = {
               IconButton(onClick = { showPassword = !showPassword }) {
@@ -274,9 +239,7 @@ fun LoginScreen(
             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = {
-              if (useEmailMode) onSignInEmail(email, password) else onSignInUser(password)
-            }),
+            keyboardActions = KeyboardActions(onDone = { onSignInUser(password) }),
             modifier = Modifier
               .fillMaxWidth()
               .testTag("login_password_input"),
@@ -298,8 +261,8 @@ fun LoginScreen(
           Spacer(Modifier.height(18.dp))
 
           Button(
-            onClick = { if (useEmailMode) onSignInEmail(email, password) else onSignInUser(password) },
-            enabled = !state.isBusy && password.isNotEmpty() && (useEmailMode || state.loginLookup.user != null),
+            onClick = { onSignInUser(password) },
+            enabled = !state.isBusy && password.isNotEmpty() && state.loginLookup.user != null,
             colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
@@ -374,11 +337,10 @@ private fun FirstRunAdminDialog(
         OutlinedTextField(name, { name = it }, label = { Text("Full Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(phone, { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(depot, { depot = it }, label = { Text("Depot") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(email, { email = it }, label = { Text("Email (optional for Auth)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(
           pass,
           { pass = it },
-          label = { Text("Password (min 6 chars)") },
+          label = { Text("Password") },
           visualTransformation = PasswordVisualTransformation(),
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
@@ -387,8 +349,8 @@ private fun FirstRunAdminDialog(
     },
     confirmButton = {
       Button(
-        onClick = { onCreate(uid, name, phone, depot, email, pass) },
-        enabled = uid.isNotBlank() && name.isNotBlank() && pass.length >= 6,
+        onClick = { onCreate(uid, name, phone, depot, "", pass) },
+        enabled = uid.isNotBlank() && name.isNotBlank() && pass.isNotEmpty(),
       ) { Text("Create Admin") }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

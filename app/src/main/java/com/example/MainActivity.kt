@@ -217,7 +217,6 @@ private fun MonicoAppRoot(state: AppUiState, vm: MainViewModel) {
       state = state,
       onLookupUserId = vm::lookupUserId,
       onSignInUser = vm::signInLookedUpUser,
-      onSignInEmail = vm::signInWithEmail,
       onBootstrapAdmin = vm::bootstrapFirstAdmin,
       onRetrySync = vm::refreshAll,
     )

@@ -3,12 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://www.gstatic.com https://*.firebaseio.com https://*.firebasedatabase.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://date.nager.at https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://fonts.googleapis.com https://fonts.gstatic.com data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; img-src 'self' https: http: data: blob:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https: wss: data: blob:; connect-src 'self' https: wss: data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; img-src 'self' https: http: data: blob:;" />
   <title>Monico Bill Manager — Kushtia Depot</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
@@ -208,34 +207,17 @@
       <h1 style="color:#0B2545;font-size:24px;">Monico Bill Manager</h1>
       <p style="color:#64748B;font-size:13px;margin-top:2px;">Monico Pharma Ltd — Kushtia Depot (Unified Suite)</p>
 
-      <div class="tabs-inline">
-        <button id="authTabId" class="active" onclick="setAuthMode('id')">User ID Login</button>
-        <button id="authTabEmail" onclick="setAuthMode('email')">Email Auth</button>
-      </div>
-
-      <div id="authIdForm">
+      <div id="authIdForm" style="margin-top:16px;">
         <div style="margin-bottom:10px;">
-          <label>User ID</label>
-          <input id="loginUserId" placeholder="e.g., DA-001 or DIC-01" oninput="lookupUserIdDebounced(this.value)" />
+          <label>User ID / Username</label>
+          <input id="loginUserId" placeholder="e.g., DA-001 or DIC-01" oninput="lookupUserIdDebounced(this.value)" onkeydown="if(event.key==='Enter')document.getElementById('loginPassword').focus()" />
           <div id="loginLookupStatus" style="font-size:12px;margin-top:4px;color:#64748B;"></div>
         </div>
         <div style="margin-bottom:12px;">
           <label>Password</label>
           <input id="loginPassword" type="password" placeholder="Enter your password" onkeydown="if(event.key==='Enter')loginById()" />
         </div>
-        <button class="btn btn-teal" style="width:100%;padding:11px;" onclick="loginById()">Sign In</button>
-      </div>
-
-      <div id="authEmailForm" class="hidden">
-        <div style="margin-bottom:10px;">
-          <label>Email Address</label>
-          <input id="loginEmail" type="email" placeholder="user@example.com" />
-        </div>
-        <div style="margin-bottom:12px;">
-          <label>Password</label>
-          <input id="loginEmailPass" type="password" placeholder="Password" onkeydown="if(event.key==='Enter')loginByEmail()" />
-        </div>
-        <button class="btn btn-primary" style="width:100%;padding:11px;" onclick="loginByEmail()">Sign In with Firebase Auth</button>
+        <button id="loginBtn" class="btn btn-teal" style="width:100%;padding:11px;" onclick="loginById()">Sign In</button>
       </div>
 
       <div id="authError" style="color:#DC2626;font-size:12.5px;font-weight:600;margin-top:10px;"></div>
@@ -291,7 +273,7 @@
 
     firebase.initializeApp(FIREBASE_CONFIG);
     const db = firebase.database();
-    const auth = firebase.auth();
+    const RTDB_URL = FIREBASE_CONFIG.databaseURL.replace(/\/$/, '');
 
     const ADDRESS = '0004-01, Dr Anowarul Korim Sarok, Kanabiler More, Jugiya, Kushtia-7000';
     const DEFAULT_STAFF = ['Md Sajjad Ahmed', 'Md Shihab Hasan'];
@@ -391,10 +373,66 @@
       if (Number(ps) > 0) out += ' and ' + convertWords(Number(ps)) + ' Paisa';
       return out + ' Only';
     }
+    function cleanErr(err) {
+      const raw = String((err && err.message) || err || 'Unknown error');
+      return raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+    }
+    // Pure-JS SHA-256 so hashing works reliably even on file:// in Electron EXE
+    function sha256Pure(ascii) {
+      const utf8 = unescape(encodeURIComponent(ascii));
+      function rrot(v, a) { return (v >>> a) | (v << (32 - a)); }
+      const K = [
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+      ];
+      let H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+      const len = utf8.length;
+      const words = [];
+      for (let i = 0; i < len; i++) words[i >> 2] |= utf8.charCodeAt(i) << ((3 - (i % 4)) * 8);
+      words[len >> 2] |= 0x80 << ((3 - (len % 4)) * 8);
+      const totalWords = (((len + 8) >> 6) + 1) * 16;
+      while (words.length < totalWords) words.push(0);
+      const bitLen = len * 8;
+      words[totalWords - 2] = Math.floor(bitLen / 0x100000000);
+      words[totalWords - 1] = bitLen >>> 0;
+      const W = new Array(64);
+      for (let i = 0; i < totalWords; i += 16) {
+        for (let t = 0; t < 16; t++) W[t] = words[i + t] | 0;
+        for (let t = 16; t < 64; t++) {
+          const s0 = rrot(W[t-15],7) ^ rrot(W[t-15],18) ^ (W[t-15]>>>3);
+          const s1 = rrot(W[t-2],17) ^ rrot(W[t-2],19) ^ (W[t-2]>>>10);
+          W[t] = (W[t-16] + s0 + W[t-7] + s1) | 0;
+        }
+        let [a,b,c,d,e,f,g,h] = H;
+        for (let t = 0; t < 64; t++) {
+          const S1 = rrot(e,6) ^ rrot(e,11) ^ rrot(e,25);
+          const ch = (e & f) ^ ((~e) & g);
+          const t1 = (h + S1 + ch + K[t] + W[t]) | 0;
+          const S0 = rrot(a,2) ^ rrot(a,13) ^ rrot(a,22);
+          const maj = (a & b) ^ (a & c) ^ (b & c);
+          const t2 = (S0 + maj) | 0;
+          h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+        }
+        H = [(H[0]+a)|0,(H[1]+b)|0,(H[2]+c)|0,(H[3]+d)|0,(H[4]+e)|0,(H[5]+f)|0,(H[6]+g)|0,(H[7]+h)|0];
+      }
+      return H.map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
+    }
     async function sha256Hex(plain) {
-      const buf = new TextEncoder().encode(`${PASS_SALT}:${plain}`);
-      const hash = await crypto.subtle.digest('SHA-256', buf);
-      return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+      const msg = `${PASS_SALT}:${plain}`;
+      try {
+        if (window.crypto && window.crypto.subtle && typeof window.crypto.subtle.digest === 'function') {
+          const buf = new TextEncoder().encode(msg);
+          const hash = await window.crypto.subtle.digest('SHA-256', buf);
+          return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+      } catch {}
+      return sha256Pure(msg);
     }
     function safeEqual(a, b) {
       if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
@@ -502,12 +540,33 @@
         }
       } catch {}
     }
-    function setAuthMode(mode) {
-      document.getElementById('authTabId').classList.toggle('active', mode === 'id');
-      document.getElementById('authTabEmail').classList.toggle('active', mode === 'email');
-      document.getElementById('authIdForm').classList.toggle('hidden', mode !== 'id');
-      document.getElementById('authEmailForm').classList.toggle('hidden', mode !== 'email');
-      document.getElementById('authError').textContent = '';
+    async function fetchUsersMap() {
+      // Try Firebase REST first (instant & reliable on Windows EXE), fall back to RTDB SDK
+      try {
+        const res = await fetch(`${RTDB_URL}/Users.json`, { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          if (json && typeof json === 'object') return json;
+          return {};
+        }
+      } catch {}
+      const snap = await db.ref('Users').once('value');
+      return snap.val() || {};
+    }
+    function findUserInMap(all, query) {
+      const q = String(query || '').trim().toLowerCase();
+      if (!q) return null;
+      for (const [k, v] of Object.entries(all || {})) {
+        if (!v || typeof v !== 'object') continue;
+        if (
+          String(v.userId || '').trim().toLowerCase() === q ||
+          String(v.username || '').trim().toLowerCase() === q ||
+          String(k).trim().toLowerCase() === q
+        ) {
+          return { key: k, ...v };
+        }
+      }
+      return null;
     }
     let lookupTimer = null;
     function lookupUserIdDebounced(val) {
@@ -518,95 +577,83 @@
       status.textContent = 'Searching user...';
       lookupTimer = setTimeout(async () => {
         try {
-          const snap = await db.ref('Users').once('value');
-          const all = snap.val() || {};
-          const q = val.trim().toLowerCase();
-          let hit = null;
-          Object.entries(all).forEach(([k, v]) => {
-            if (!v) return;
-            if (String(v.userId || '').toLowerCase() === q || String(v.username || '').toLowerCase() === q || k.toLowerCase() === q) {
-              hit = { key: k, ...v };
-            }
-          });
+          const all = await fetchUsersMap();
+          const hit = findUserInMap(all, val);
           if (hit) {
             state.lookupUser = hit;
-            status.innerHTML = `<span style="color:#059669;font-weight:600;">Found: ${esc(hit.name)} (${esc((hit.role || 'user').toUpperCase())})</span>`;
+            status.style.color = '#059669';
+            status.style.fontWeight = '600';
+            status.textContent = `Found: ${hit.name} (${String(hit.role || 'user').toUpperCase()})`;
           } else {
-            status.innerHTML = `<span style="color:#DC2626;">User not found</span>`;
+            status.style.color = '#DC2626';
+            status.style.fontWeight = '600';
+            status.textContent = 'User not found';
           }
         } catch (err) {
-          status.textContent = 'Cannot reach Firebase: ' + err.message;
+          status.style.color = '#DC2626';
+          status.textContent = 'Cannot reach Firebase: ' + cleanErr(err);
         }
-      }, 300);
+      }, 250);
     }
     async function loginById() {
       const errEl = document.getElementById('authError');
+      const btn = document.getElementById('loginBtn');
       errEl.textContent = '';
+      const rawId = document.getElementById('loginUserId').value.trim();
       const pass = document.getElementById('loginPassword').value;
-      if (!state.lookupUser) {
-        errEl.textContent = 'Enter a valid User ID first.'; return;
-      }
-      const u = state.lookupUser;
-      if (u.isActive === false) { errEl.textContent = 'Account is deactivated.'; return; }
+      if (!rawId) { errEl.textContent = 'Enter your User ID.'; return; }
+      if (!pass) { errEl.textContent = 'Enter your password.'; return; }
+      btn.disabled = true;
+      btn.textContent = 'Signing in...';
       try {
-        // Check Firebase Auth first if email exists
-        if (u.email) {
-          try {
-            await auth.signInWithEmailAndPassword(u.email, pass);
-            saveSession(u); enterApp(); return;
-          } catch {}
+        let u = state.lookupUser;
+        if (!u || (
+          String(u.userId || '').toLowerCase() !== rawId.toLowerCase() &&
+          String(u.username || '').toLowerCase() !== rawId.toLowerCase() &&
+          String(u.key || '').toLowerCase() !== rawId.toLowerCase()
+        )) {
+          const all = await fetchUsersMap();
+          u = findUserInMap(all, rawId);
+          state.lookupUser = u;
+        }
+        if (!u) {
+          errEl.textContent = `User "${rawId}" not found in Firebase Users.`;
+          return;
+        }
+        if (u.isActive === false) {
+          errEl.textContent = 'Account is deactivated. Contact Admin.';
+          return;
         }
         const hashed = await sha256Hex(pass);
         const storedHash = String(u.passwordHash || '');
         const storedLegacy = String(u.password || '');
-        if ((storedHash && safeEqual(storedHash, hashed)) || (!storedHash && storedLegacy && safeEqual(storedLegacy, pass))) {
-          // Upgrade legacy plaintext password to salted SHA-256 automatically
+        const okHash = storedHash && safeEqual(storedHash, hashed);
+        const okLegacy = storedLegacy && safeEqual(storedLegacy, pass);
+        if (okHash || okLegacy) {
           if (!storedHash && storedLegacy) {
-            await db.ref('Users/' + u.key).update({ passwordHash: hashed, password: null });
+            try { await db.ref('Users/' + u.key).update({ passwordHash: hashed }); } catch {}
           }
-          saveSession(u); enterApp();
+          saveSession(u);
+          enterApp();
         } else {
           errEl.textContent = 'Incorrect password.';
         }
       } catch (e) {
-        errEl.textContent = e.message || 'Sign-in failed.';
-      }
-    }
-    async function loginByEmail() {
-      const errEl = document.getElementById('authError');
-      errEl.textContent = '';
-      const email = document.getElementById('loginEmail').value.trim();
-      const pass = document.getElementById('loginEmailPass').value;
-      if (!email || !pass) { errEl.textContent = 'Enter email and password.'; return; }
-      try {
-        const cred = await auth.signInWithEmailAndPassword(email, pass);
-        const snap = await db.ref('Users').once('value');
-        const all = snap.val() || {};
-        let found = null;
-        Object.entries(all).forEach(([k, v]) => {
-          if (v && String(v.email || '').toLowerCase() === email.toLowerCase()) found = { key: k, ...v };
-        });
-        if (!found) {
-          errEl.textContent = 'Signed in, but no matching profile exists in Users node.';
-          await auth.signOut();
-          return;
-        }
-        if (found.isActive === false) { errEl.textContent = 'Account is deactivated.'; await auth.signOut(); return; }
-        saveSession(found); enterApp();
-      } catch (e) {
-        errEl.textContent = e.message || 'Firebase Auth failed.';
+        errEl.textContent = cleanErr(e) || 'Sign-in failed.';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Sign In';
       }
     }
     function openBootstrapModal() {
       showModal('First-Time Admin Setup', `
-        <p style="font-size:12.5px;color:#475569;margin-bottom:10px;">Creates the initial Super Admin (RSM) or Admin (DIC) account only if the database has no users yet.</p>
+        <p style="font-size:12.5px;color:#475569;margin-bottom:10px;">Creates the initial Admin account only if the database has no users yet.</p>
         <div class="grid">
-          <div><label>User ID *</label><input id="bsId" placeholder="DIC-01" /></div>
+          <div><label>User ID *</label><input id="bsId" placeholder="ADMIN-01" /></div>
           <div><label>Full Name *</label><input id="bsName" placeholder="Full Name" /></div>
           <div><label>Phone</label><input id="bsPhone" /></div>
           <div><label>Depot</label><input id="bsDepot" value="Kushtia" /></div>
-          <div><label>Email (optional)</label><input id="bsEmail" type="email" /></div>
-          <div><label>Password (min 6 chars) *</label><input id="bsPass" type="password" /></div>
+          <div><label>Password *</label><input id="bsPass" type="password" placeholder="Set any password" /></div>
         </div>
         <button class="btn btn-teal" style="width:100%;" onclick="submitBootstrap()">Create Initial Admin</button>
       `);
@@ -616,30 +663,29 @@
       const name = document.getElementById('bsName').value.trim();
       const phone = document.getElementById('bsPhone').value.trim();
       const depot = document.getElementById('bsDepot').value.trim() || 'Kushtia';
-      const email = document.getElementById('bsEmail').value.trim();
       const pass = document.getElementById('bsPass').value;
-      if (!uid || !name || pass.length < 6) { toast('Fill ID, Name, and 6+ char password', true); return; }
-      const snap = await db.ref('Users').once('value');
-      if (snap.exists() && Object.keys(snap.val() || {}).length > 0) {
-        toast('Admin already exists. Use normal login.', true); closeModal(); return;
+      if (!uid || !name || !pass) { toast('Fill ID, Name, and Password', true); return; }
+      try {
+        const all = await fetchUsersMap();
+        if (all && Object.keys(all).length > 0) {
+          toast('Admin already exists. Use normal login.', true); closeModal(); return;
+        }
+        const key = sanitizeKey(uid);
+        const hash = await sha256Hex(pass);
+        const rec = { userId: uid, name, phone, depot, username: uid, role: 'superadmin', isActive: true, passwordHash: hash };
+        await db.ref('Users/' + key).set(rec);
+        closeModal();
+        saveSession({ key, ...rec });
+        enterApp();
+        toast('Initial admin created!');
+      } catch (e) {
+        toast('Setup failed: ' + cleanErr(e), true);
       }
-      const key = sanitizeKey(uid);
-      const hash = await sha256Hex(pass);
-      const rec = { userId: uid, name, phone, depot, username: uid, email, role: 'admin', isActive: true, passwordHash: hash };
-      if (email) {
-        try { await auth.createUserWithEmailAndPassword(email, pass); } catch {}
-      }
-      await db.ref('Users/' + key).set(rec);
-      closeModal();
-      saveSession({ key, ...rec });
-      enterApp();
-      toast('Initial admin created!');
     }
     async function logout() {
       if (state.currentUser) {
         try { await db.ref('OnlineUsers/' + state.currentUser.key).remove(); } catch {}
       }
-      try { await auth.signOut(); } catch {}
       sessionStorage.removeItem('monico_session');
       state.currentUser = null;
       document.getElementById('appView').classList.add('hidden');
@@ -649,7 +695,7 @@
     function openChangePasswordModal() {
       showModal('Change Password', `
         <div style="margin-bottom:8px;"><label>Current Password</label><input id="cpCur" type="password" /></div>
-        <div style="margin-bottom:8px;"><label>New Password (min 6 chars)</label><input id="cpNew" type="password" /></div>
+        <div style="margin-bottom:8px;"><label>New Password</label><input id="cpNew" type="password" /></div>
         <div style="margin-bottom:12px;"><label>Confirm Password</label><input id="cpCon" type="password" /></div>
         <button class="btn btn-teal" style="width:100%;" onclick="submitChangePassword()">Update Password</button>
       `);
@@ -658,12 +704,14 @@
       const cur = document.getElementById('cpCur').value;
       const np = document.getElementById('cpNew').value;
       const con = document.getElementById('cpCon').value;
-      if (np.length < 6 || np !== con) { toast('Passwords must match (6+ chars)', true); return; }
+      if (!np || np !== con) { toast('New passwords must match', true); return; }
       const snap = await db.ref('Users/' + state.currentUser.key).once('value');
       const u = snap.val();
       if (!u) { toast('User missing', true); return; }
       const curHash = await sha256Hex(cur);
-      if ((u.passwordHash && !safeEqual(u.passwordHash, curHash)) || (!u.passwordHash && u.password !== cur)) {
+      const okHash = u.passwordHash && safeEqual(u.passwordHash, curHash);
+      const okLegacy = u.password && safeEqual(u.password, cur);
+      if (!okHash && !okLegacy) {
         toast('Current password is incorrect', true); return;
       }
       await db.ref('Users/' + state.currentUser.key).update({ passwordHash: await sha256Hex(np), password: null });
@@ -1217,7 +1265,7 @@
       const uid = document.getElementById('uId').value.trim();
       const name = document.getElementById('uName').value.trim();
       const pass = document.getElementById('uPass').value;
-      if (!uid || !name || pass.length < 4) { toast('Fill ID, Name, and Password', true); return; }
+      if (!uid || !name || !pass) { toast('Fill ID, Name, and Password', true); return; }
       const key = sanitizeKey(uid);
       await db.ref('Users/' + key).set({
         userId: uid, name, phone: document.getElementById('uPhone').value.trim(),
@@ -1421,15 +1469,28 @@
     }
     async function delOffice(node, id) { if (confirm('Delete this voucher?')) { await db.ref(`${node}/${id}`).remove(); toast('Deleted'); } }
 
-    // ---- Safe Escaped Print Window ----
+    // ---- Safe Electron-Compatible Print via Hidden Iframe (no popup or embedded script tag) ----
     function openPrintDoc(title, bodyHtml, landscape = false) {
-      const w = window.open('', '_blank', 'width=900,height=700');
-      if (!w) { toast('Popup blocked; allow popups to print', true); return; }
-      w.document.open();
-      w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
+      let frame = document.getElementById('printFrame');
+      if (frame) frame.remove();
+      frame = document.createElement('iframe');
+      frame.id = 'printFrame';
+      frame.style.position = 'fixed';
+      frame.style.right = '0';
+      frame.style.bottom = '0';
+      frame.style.width = '0';
+      frame.style.height = '0';
+      frame.style.border = '0';
+      document.body.appendChild(frame);
+      const doc = frame.contentDocument || frame.contentWindow.document;
+      doc.open();
+      doc.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
         <style>body{font-family:Arial,sans-serif;font-size:12px;margin:14px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #000;padding:5px}th{background:#f0f0f0}.c{text-align:center}.r{text-align:right}.hdr{text-align:center;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px}.sig{display:flex;justify-content:space-between;margin-top:60px;font-weight:bold;text-align:center}.sig div{width:23%;border-top:1px solid #000;padding-top:4px}@page{size:A4 ${landscape?'landscape':'portrait'};margin:8mm}</style>
-        </head><body>${bodyHtml}<script>setTimeout(()=>window.print(),300);<\/script></body></html>`);
-      w.document.close();
+        </head><body>${bodyHtml}</body></html>`);
+      doc.close();
+      setTimeout(() => {
+        try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch { window.print(); }
+      }, 250);
     }
     function printDelivery(id) {
       const b = state.bills.find(x => x.id === id); if (!b) return;

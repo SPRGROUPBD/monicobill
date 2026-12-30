@@ -62,16 +62,7 @@ class BillRepository(
     if (!user.isActive) return Result.failure(SecurityException("This account is deactivated. Contact Admin."))
     if (passwordInput.isEmpty()) return Result.failure(IllegalArgumentException("Enter password"))
 
-    // 1. If the user has an email address, prefer Firebase Auth verification first
-    if (user.email.isNotBlank()) {
-      val fbAuth = client.signInWithEmailPassword(user.email, passwordInput)
-      if (fbAuth.isSuccess) {
-        session.saveUser(user)
-        return Result.success(user)
-      }
-    }
-
-    // 2. Fallback: verify against hashed or existing RTDB password using constant-time comparison
+    // Verify against hashed or existing RTDB password set by Admin using constant-time comparison
     val inputHash = Formatters.hashPassword(passwordInput)
     val matchesHash = Formatters.constantTimeEquals(storedCredential, inputHash)
     val matchesLegacy = storedCredential.isNotBlank() && Formatters.constantTimeEquals(storedCredential, passwordInput)
@@ -116,17 +107,12 @@ class BillRepository(
     email: String,
     password: String,
   ): Result<AppUser> {
-    if (password.length < 6) return Result.failure(IllegalArgumentException("Password must be at least 6 characters"))
+    if (password.isEmpty()) return Result.failure(IllegalArgumentException("Enter a password"))
     val existing = client.getObject("Users").getOrNull()
     if (existing != null && existing.length() > 0) {
       return Result.failure(IllegalStateException("Users already exist. Sign in with an existing account."))
     }
-    var userKey = "admin_001"
-    if (email.isNotBlank()) {
-      client.signUpWithEmailPassword(email, password).getOrNull()?.let { auth ->
-        userKey = auth.localId
-      }
-    }
+    val userKey = Formatters.sanitizeKey(userId.trim()).ifBlank { "admin_001" }
     val hashed = Formatters.hashPassword(password)
     val obj = JSONObject()
       .put("userId", userId.trim())
@@ -229,7 +215,7 @@ class BillRepository(
   }
 
   suspend fun changePassword(userKey: String, currentPass: String, newPass: String): Result<Unit> {
-    if (newPass.length < 4) return Result.failure(IllegalArgumentException("Password too short"))
+    if (newPass.isEmpty()) return Result.failure(IllegalArgumentException("Enter a new password"))
     val obj = client.getObject("Users/$userKey").getOrElse { return Result.failure(it) }
       ?: return Result.failure(NoSuchElementException("User not found"))
     val stored = obj.optString("passwordHash").ifBlank { obj.optString("password") }

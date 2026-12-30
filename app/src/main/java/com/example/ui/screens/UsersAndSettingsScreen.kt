@@ -128,7 +128,6 @@ fun UsersManagementScreen(
             OutlinedTextField(username, { username = it }, label = { Text("Username *") }, singleLine = true, modifier = Modifier.weight(1f))
             DropdownField("Role", role.label, UserRole.entries.map { it.label }, { lbl -> role = UserRole.entries.first { it.label == lbl } }, Modifier.weight(1f))
           }
-          OutlinedTextField(email, { email = it }, label = { Text("Email (optional, Firebase Auth)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
           OutlinedTextField(
             password,
             { password = it },
@@ -461,7 +460,7 @@ fun ChangePasswordDialog(
       }
     },
     confirmButton = {
-      Button(onClick = { onChange(cur, newP); onDismiss() }, enabled = cur.isNotBlank() && newP.length >= 4 && newP == confirm) {
+      Button(onClick = { onChange(cur, newP); onDismiss() }, enabled = cur.isNotEmpty() && newP.isNotEmpty() && newP == confirm) {
         Text("Update")
       }
     },
