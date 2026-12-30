@@ -184,7 +184,7 @@ function createWindow() {
           accelerator: 'CmdOrCtrl+P',
           click: () => {
             if (mainWindow && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.print({ silent: false, printBackground: true });
+              mainWindow.webContents.print({ silent: false, printBackground: true, pageSize: 'A4' });
             }
           },
         },

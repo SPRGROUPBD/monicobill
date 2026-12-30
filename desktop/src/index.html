@@ -235,12 +235,51 @@
     .two-col { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(380px, 1.7fr); gap: 14px; align-items: start; }
     @media (max-width: 960px) { .two-col { grid-template-columns: 1fr; } }
 
+    #printStage { display: none; }
     @media print {
       .no-print { display: none !important; }
-      body { background: #fff; }
+      html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; width: auto !important; min-height: 0 !important; }
       .main { padding: 0; max-width: none; }
+      body.is-printing > *:not(#printStage) { display: none !important; }
+      body.is-printing #printStage {
+        display: block !important;
+        width: 100% !important;
+        font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+        font-size: 13px;
+        margin: 0;
+        padding: 4px 6px 26px;
+        color: #000;
+        background: #fff;
+      }
     }
+    #printStage * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    #printStage h2, #printStage h3, #printStage h4, #printStage h5, #printStage h6 { margin: 0; color: #000; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; }
+    #printStage p { margin: 8px 0; }
+    #printStage table { width: 100%; border-collapse: collapse; }
+    #printStage th, #printStage td { border: 1px solid #000; padding: 2px 4px; font-size: 13px; line-height: 1.25; color: #000; background: transparent; }
+    #printStage th { font-weight: bold; }
+    #printStage thead { display: table-header-group; }
+    #printStage tfoot { display: table-footer-group; }
+    #printStage .c { text-align: center; }
+    #printStage .r { text-align: right; }
+    #printStage .l { text-align: left; }
+    #printStage .cut-text { text-decoration: line-through; color: red; }
+    #printStage .hdr { text-align: center; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 10px; }
+    #printStage .hdr h2 { letter-spacing: 2px; font-size: 20px; }
+    #printStage .hdr h4 { font-size: 15px; margin-top: 2px; }
+    #printStage .hdr h5 { font-size: 13px; margin-top: 1px; }
+    #printStage .hdr h6 { font-size: 11px; font-weight: 600; margin-top: 2px; }
+    #printStage .sign-row td { height: 120px; vertical-align: bottom; font-weight: bold; text-align: center; }
+    #printStage .sign-row-lg td { height: 130px; vertical-align: bottom; text-align: center; }
+    #printStage .sig { display: flex; justify-content: space-between; margin-top: 60px; font-weight: bold; text-align: center; }
+    #printStage .sig div { width: 23%; border-top: 1px solid #000; padding-top: 4px; }
+    #printStage .print-page { break-after: page; page-break-after: always; padding: 4px 0; }
+    #printStage .print-page:last-child { break-after: auto; page-break-after: auto; }
+    #printStage .iou-table th, #printStage .iou-table td { padding: 3px; font-size: 11px; }
+    #printStage #pageFooter { position: fixed; bottom: 4px; left: 0; width: 100%; text-align: center; font-size: 12px; }
+    #printStage #pageFooter:after { content: "PAGE : " counter(page); }
   </style>
+  <style id="printPageStyle">@page { size: A4 portrait; margin: 8mm; }</style>
 </head>
 <body>
   <!-- LOGIN VIEW -->
@@ -303,6 +342,7 @@
 
   <div id="modalRoot"></div>
   <div id="toast" class="toast hidden"></div>
+  <div id="printStage" aria-hidden="true"></div>
 
   <script>
     // Unified Firebase project config (Bill Management System)
@@ -2088,82 +2128,62 @@
       } catch (e) { toast('Delete failed: ' + cleanErr(e), true); }
     }
 
-    // ---- Safe Electron-Compatible A4 Print via Hidden Off-Screen Iframe (Exact Reference Formats) ----
+    // ---- Safe Electron-Compatible A4 Print via Top-Level #printStage & @page Orientation ----
+    let printCleanupTimer = null;
     function openPrintDoc(title, bodyHtml, landscape = false, extraCss = '', showPageNum = true) {
-      const oldFrame = document.getElementById('printFrame');
-      if (oldFrame) oldFrame.remove();
-      const frame = document.createElement('iframe');
-      frame.id = 'printFrame';
-      frame.src = 'about:blank';
-      frame.setAttribute('aria-hidden', 'true');
-      frame.style.position = 'fixed';
-      frame.style.left = '-9999px';
-      frame.style.top = '0';
-      frame.style.width = landscape ? '297mm' : '210mm';
-      frame.style.height = landscape ? '210mm' : '297mm';
-      frame.style.border = '0';
-      frame.style.opacity = '0';
-      frame.style.pointerEvents = 'none';
-      document.body.appendChild(frame);
-
-      const doc = frame.contentDocument || (frame.contentWindow && frame.contentWindow.document);
-      if (!doc) {
-        frame.remove();
-        toast('Unable to initialize print frame', true);
+      const stage = document.getElementById('printStage');
+      const pageStyle = document.getElementById('printPageStyle');
+      if (!stage) {
+        toast('Unable to initialize print stage', true);
         return;
       }
 
-      doc.open();
-      doc.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
-        <style>
-          *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-          body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;font-size:13px;margin:0;padding:10px 14px 26px;color:#000;background:#fff}
-          h2,h3,h4,h5,h6{margin:0;color:#000}
-          table{width:100%;border-collapse:collapse}
-          th,td{border:1px solid #000;padding:2px 4px;font-size:13px;line-height:1.25}
-          thead{display:table-header-group}
-          tfoot{display:table-footer-group}
-          .c{text-align:center}.r{text-align:right}.l{text-align:left}
-          .cut-text{text-decoration:line-through;color:red}
-          .hdr{text-align:center;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:10px}
-          .hdr h2{letter-spacing:2px;font-size:20px}
-          .hdr h4{font-size:15px;margin-top:2px}
-          .hdr h5{font-size:13px;margin-top:1px}
-          .hdr h6{font-size:11px;font-weight:600;margin-top:2px}
-          .sign-row td{height:120px;vertical-align:bottom;font-weight:bold;text-align:center}
-          .sign-row-lg td{height:130px;vertical-align:bottom;text-align:center}
-          .sig{display:flex;justify-content:space-between;margin-top:60px;font-weight:bold;text-align:center}
-          .sig div{width:23%;border-top:1px solid #000;padding-top:4px}
-          .print-page{break-after:page;page-break-after:always;padding:4px 0}
-          .print-page:last-child{break-after:auto;page-break-after:auto}
-          .iou-table th,.iou-table td{padding:3px;font-size:11px}
-          #pageFooter{position:fixed;bottom:4px;left:0;width:100%;text-align:center;font-size:12px}
-          #pageFooter:after{content:"PAGE : " counter(page)}
-          @page{size:A4 ${landscape ? 'landscape' : 'portrait'};margin:8mm}
-          ${extraCss}
-        </style>
-        </head><body>${bodyHtml}${showPageNum ? '<div id="pageFooter"></div>' : ''}</body></html>`);
-      doc.close();
+      if (printCleanupTimer) {
+        clearTimeout(printCleanupTimer);
+        printCleanupTimer = null;
+      }
 
-      let printed = false;
+      const orient = landscape ? 'landscape' : 'portrait';
+      if (pageStyle) {
+        pageStyle.textContent = `@page { size: A4 ${orient}; margin: 8mm; }\n${extraCss || ''}`;
+      }
+
+      const prevTitle = document.title;
+      document.title = title || prevTitle;
+      stage.innerHTML = `${bodyHtml}${showPageNum ? '<div id="pageFooter"></div>' : ''}`;
+      document.body.classList.add('is-printing');
+
+      let cleaned = false;
       const cleanup = () => {
-        if (frame.parentNode) frame.remove();
+        if (cleaned) return;
+        cleaned = true;
+        if (printCleanupTimer) {
+          clearTimeout(printCleanupTimer);
+          printCleanupTimer = null;
+        }
+        document.body.classList.remove('is-printing');
+        stage.innerHTML = '';
+        document.title = prevTitle;
+        if (pageStyle) {
+          pageStyle.textContent = '@page { size: A4 portrait; margin: 8mm; }';
+        }
       };
+
       const triggerPrint = () => {
-        if (printed || !frame.contentWindow) return;
-        printed = true;
         try {
-          frame.contentWindow.onafterprint = cleanup;
-          frame.contentWindow.focus();
-          frame.contentWindow.print();
-          setTimeout(cleanup, 60000);
+          if (typeof window.addEventListener === 'function') {
+            window.addEventListener('afterprint', cleanup, { once: true });
+          }
+          window.focus();
+          window.print();
+          printCleanupTimer = setTimeout(cleanup, 60000);
         } catch {
           cleanup();
           toast('Print dialog could not open', true);
         }
       };
 
-      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(triggerPrint, 180)));
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(triggerPrint, 60)));
     }
     function buildDeliveryPrintHtml(b) {
       const exps = normalizeExpenses(b.expenses);
@@ -2496,26 +2516,26 @@
           <table><tr><td><b>Name</b></td><td>${esc(b.name)}</td><td><b>Month</b></td><td>${esc(b.month)}</td></tr></table>
           <table><tr><th>Total Days</th><th>Fridays</th><th>Govt Hol.</th><th>Working</th><th>Rate</th><th>Amount</th></tr>
           <tr class="c"><td>${esc(b.totalDays)}</td><td>${esc(b.friday)}</td><td>${esc(b.govtHoliday)}</td><td><b>${esc(b.working)}</b></td><td>${esc(b.rate)}</td><td><b>${money(b.amount)}</b></td></tr></table>
-          <p><b>In Words:</b> ${esc(takaWords(b.amount))}</p><div class="sig"><div>Prepared By</div><div>Checked RSM</div><div>Approved By</div></div>`, true);
+          <p><b>In Words:</b> ${esc(takaWords(b.amount))}</p><div class="sig"><div>Prepared By</div><div>Checked RSM</div><div>Approved By</div></div>`, false);
       } else if (type === 'clean') {
         const b = state.cleanBills.find(x => x.id === id); if (!b) return;
         openPrintDoc('CleaningBill', `<div class="hdr"><h2>Monico Pharma Ltd</h2><h3>Office Cleaning Bill (${esc(b.billNo)})</h3></div>
           <p><b>Name:</b> ${esc(b.name)} | <b>Designation:</b> ${esc(b.designation)} | <b>Month:</b> ${esc(b.month)}</p>
           <table><tr><th>Particular</th><th class="r">Amount (Tk)</th><th>Remarks</th></tr><tr><td>Office Cleaning Bill</td><td class="r">${money(b.amount)}</td><td>${esc(b.remarks)}</td></tr></table>
-          <p><b>In Words:</b> ${esc(takaWords(b.amount))}</p><div class="sig"><div>Prepared By</div><div>Checked RSM</div><div>Approved By</div></div>`);
+          <p><b>In Words:</b> ${esc(takaWords(b.amount))}</p><div class="sig"><div>Prepared By</div><div>Checked RSM</div><div>Approved By</div></div>`, false);
       } else if (type === 'dinner') {
         const b = state.dinnerBills.find(x => x.id === id); if (!b) return;
         openPrintDoc('DinnerBill', `<div class="hdr"><h2>Dinner Bill — Kushtia Depot</h2><small>${ADDRESS}</small></div>
           <p><b>Name:</b> ${esc(b.name)} | <b>Date:</b> ${esc(b.date)} | <b>Location:</b> ${esc(b.location)}</p>
           <table><tr><th>Persons</th><th>Cost/Person</th><th class="r">Total</th></tr><tr class="c"><td>${esc(b.persons)}</td><td>${money(b.cost)}</td><td class="r"><b>${money(b.total)}</b></td></tr></table>
-          <p><b>In Words:</b> ${esc(takaWords(b.total))}</p><div class="sig"><div>Prepared By</div><div>Checked RSM</div><div>Approved By</div></div>`);
+          <p><b>In Words:</b> ${esc(takaWords(b.total))}</p><div class="sig"><div>Prepared By</div><div>Checked RSM</div><div>Approved By</div></div>`, false);
       } else if (type === 'hsab') {
         const b = state.hsabBills.find(x => x.id === id); if (!b) return;
         const rows = (b.rows || []).map((r, i) => `<tr><td class="c">${i+1}</td><td>${esc(r.date)}</td><td>${esc(r.holidayName)}</td><td>${esc(r.history)}</td><td class="c">${money(r.rate)}</td><td class="c">${esc(r.days)}</td><td class="r"><b>${money(r.total)}</b></td></tr>`).join('');
         openPrintDoc('HSAB', `<div class="hdr"><h2>MONICO PHARMA LTD</h2><h4>Holiday Duty Allowance Bill (${esc(b.billNo)})</h4></div>
           <p><b>Name:</b> ${esc(b.name)} | <b>Designation:</b> ${esc(b.designation)} | <b>Month:</b> ${esc(b.month)}</p>
           <table><thead><tr><th>SL</th><th>Date</th><th>Holiday</th><th>History</th><th>Rate</th><th>Days</th><th class="r">Total</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="6" class="r">Grand Total</th><th class="r">${money(b.total)}</th></tr></tfoot></table>
-          <p><b>In Words:</b> ${esc(takaWords(b.total))}</p><div class="sig"><div>Prepared By</div><div>Checked By</div><div>Approved By</div><div>Payment By</div></div>`);
+          <p><b>In Words:</b> ${esc(takaWords(b.total))}</p><div class="sig"><div>Prepared By</div><div>Checked By</div><div>Approved By</div><div>Payment By</div></div>`, false);
       }
     }
 
