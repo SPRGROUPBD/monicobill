@@ -256,7 +256,7 @@
     #printStage h2, #printStage h3, #printStage h4, #printStage h5, #printStage h6 { margin: 0; color: #000; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; }
     #printStage p { margin: 8px 0; }
     #printStage table { width: 100%; border-collapse: collapse; }
-    #printStage th, #printStage td { border: 1px solid #000; padding: 2px 4px; font-size: 13px; line-height: 1.25; color: #000; background: transparent; }
+    #printStage th, #printStage td { border: 1px solid #000; padding: 2px 4px; font-size: 13px; line-height: 1.2; color: #000; background: transparent; }
     #printStage th { font-weight: bold; }
     #printStage thead { display: table-header-group; }
     #printStage tfoot { display: table-footer-group; }
@@ -264,19 +264,19 @@
     #printStage .r { text-align: right; }
     #printStage .l { text-align: left; }
     #printStage .cut-text { text-decoration: line-through; color: red; }
-    #printStage .hdr { text-align: center; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 10px; }
-    #printStage .hdr h2 { letter-spacing: 2px; font-size: 20px; }
-    #printStage .hdr h4 { font-size: 15px; margin-top: 2px; }
-    #printStage .hdr h5 { font-size: 13px; margin-top: 1px; }
-    #printStage .hdr h6 { font-size: 11px; font-weight: 600; margin-top: 2px; }
+    #printStage .hdr { text-align: center; border-bottom: 2px solid #000; margin-bottom: 10px; }
+    #printStage .hdr h2 { letter-spacing: 2px; font-size: 24px; font-weight: 700; }
+    #printStage .hdr h4 { font-size: 18px; font-weight: 600; }
+    #printStage .hdr h5 { font-size: 15px; font-weight: 600; }
+    #printStage .hdr h6 { font-size: 12px; font-weight: 600; }
     #printStage .sign-row td { height: 120px; vertical-align: bottom; font-weight: bold; text-align: center; }
-    #printStage .sign-row-lg td { height: 130px; vertical-align: bottom; text-align: center; }
+    #printStage .sign-row-lg td { height: 130px; vertical-align: bottom; text-align: center; border-top: 1px solid #000; }
     #printStage div.sig { display: flex; justify-content: space-between; margin-top: 60px; font-weight: bold; text-align: center; }
     #printStage div.sig div { width: 23%; border-top: 1px solid #000; padding-top: 4px; }
-    #printStage .print-page { break-after: page; page-break-after: always; padding: 4px 0; }
+    #printStage .print-page { break-after: page; page-break-after: always; }
     #printStage .print-page:last-child { break-after: auto; page-break-after: auto; }
-    #printStage .iou-table th, #printStage .iou-table td { padding: 3px; font-size: 11px; }
-    #printStage #pageFooter { position: fixed; bottom: 4px; left: 0; width: 100%; text-align: center; font-size: 12px; }
+    #printStage .iou-table th, #printStage .iou-table td { padding: 3px; font-size: 12px; }
+    #printStage #pageFooter { position: fixed; bottom: 10px; left: 0; width: 100%; text-align: center; font-size: 13px; }
     #printStage #pageFooter:after { content: "PAGE : " counter(page); }
 
     /* Office Bills Reference Print Formats (Lunch, Cleaning, Dinner, HSAB) */
@@ -500,6 +500,16 @@
       holidays: {},
       editingBill: null,
       editingIou: null,
+      historyFilterDa: '',
+      approvedFilterDa: '',
+      approvedPrintIndex: 0,
+      iouFilterDa: '',
+      iouFilterStart: '',
+      iouFilterEnd: '',
+      editingUserKey: null,
+      topSheetSalesInput: '',
+      restoreFilesData: [],
+      deletePreviewResults: null,
       editingLunch: null,
       editingCleaning: null,
       editingDinner: null,
@@ -1420,249 +1430,803 @@
       }
     }
 
+    function isBillRequiredIOU(t) { return t === 'Delivery' || t === 'Collection' || t === 'Return'; }
+    function isNoBillIOU(t) { return t === 'General' || t === 'Bill Payment'; }
+    function getBillDateStr(b) { return b ? (b.submitDate || b.depDate || '') : ''; }
     function monthFilterHtml() {
       return `<div class="toolbar no-print">
-        <div style="display:flex;align-items:center;gap:8px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <label style="margin:0;">Global Month:</label>
-          <input type="month" value="${esc(state.globalMonth)}" onchange="state.globalMonth=this.value;render();" style="width:165px;" />
-          <button class="btn btn-outline btn-sm" onclick="state.globalMonth='';render();">All Time</button>
+          <input type="month" value="${esc(state.globalMonth)}" onchange="state.globalMonth=this.value;state.approvedPrintIndex=0;render();" style="width:165px;" />
+          <button class="btn btn-outline btn-sm" onclick="state.globalMonth='${todayIso().slice(0,7)}';state.approvedPrintIndex=0;render();">This Month</button>
+          <button class="btn btn-outline btn-sm" onclick="state.globalMonth='';state.approvedPrintIndex=0;render();">All</button>
         </div>
       </div>`;
     }
 
     // ---- Delivery Views ----
     function viewDeliveryDashboard() {
-      const mBills = state.bills.filter(b => b.status !== 'draft' && inMonth(b.submitDate || b.depDate, state.globalMonth));
+      const mBills = state.bills.filter(b => b.status !== 'draft' && inMonth(getBillDateStr(b), state.globalMonth));
       const mIous = state.ious.filter(i => inMonth(i.date, state.globalMonth));
       const role = state.currentUser.role;
-      const myBills = role === 'user' ? mBills.filter(b => b.daKey === state.currentUser.key) : mBills;
-      const approvedTotal = myBills.filter(b => b.status === 'green').reduce((s, b) => s + Number(b.totalAmount || 0), 0);
-      const pendingCount = myBills.filter(b => b.status === 'red').length;
-      const checkedCount = myBills.filter(b => b.status === 'orange').length;
-      const iouTotal = (role === 'user' ? mIous.filter(i => i.daKey === state.currentUser.key) : mIous)
-        .reduce((s, i) => s + Number(i.taka || 0) + Number(i.extraPayable || 0), 0);
-      const online = Object.values(state.onlineUsers);
+      const online = Object.values(state.onlineUsers || {});
+      const lbl = monthLabel(state.globalMonth);
+
+      if (role === 'user') {
+        const myName = state.currentUser.name;
+        const myBills = mBills.filter(b => b.daKey === state.currentUser.key || b.daName === myName);
+        const myIous = mIous.filter(i => (i.daKey === state.currentUser.key || i.daName === myName) && !isNoBillIOU(i.type || 'Delivery'));
+        const activeIous = myIous.filter(i => i.status !== 'used');
+        const usedIous = myIous.filter(i => i.status === 'used');
+        const pendingCount = myBills.filter(b => b.status === 'red').length;
+        const checkedCount = myBills.filter(b => b.status === 'orange').length;
+        const verifiedCount = myBills.filter(b => b.status === 'green').length;
+        return `${monthFilterHtml()}
+        <div class="kpi-grid">
+          <div class="kpi" style="border-left-color:#F59E0B;"><div class="lbl">Total IOUs</div><div class="val">${myIous.length}</div></div>
+          <div class="kpi" style="border-left-color:#6366F1;"><div class="lbl">Total Bills</div><div class="val">${myBills.length}</div></div>
+          <div class="kpi" style="border-left-color:#DC2626;"><div class="lbl">Pending</div><div class="val">${pendingCount}</div></div>
+          <div class="kpi" style="border-left-color:#0EA5E9;"><div class="lbl">Checked</div><div class="val">${checkedCount}</div></div>
+          <div class="kpi" style="border-left-color:#10B981;"><div class="lbl">Verified</div><div class="val">${verifiedCount}</div></div>
+        </div>
+        <div class="card">
+          <div class="toolbar"><h3>My Active IOU (${esc(lbl)})</h3><span class="pill pill-indigo">${activeIous.length}</span></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Date</th><th>Type</th><th>Route</th><th class="r">Taka</th><th>Action</th></tr></thead>
+            <tbody>
+              ${activeIous.map(i => {
+                const diff = i.date ? Math.ceil(Math.abs(new Date() - new Date(i.date)) / 864e5) : 0;
+                const badgeCls = diff > 3 ? 'pill-red' : diff > 1 ? 'pill-orange' : 'pill-green';
+                return `<tr style="cursor:pointer;" onclick="startBillFromIou('${esc(i.id)}')">
+                  <td>${esc(fmtDateDMY(i.date))} ${i.date ? `<span class="pill ${badgeCls}">${diff}d</span>` : ''}</td>
+                  <td><span class="pill pill-cyan">${esc(i.type || 'Delivery')}</span></td>
+                  <td>${esc(i.territory || '')}</td>
+                  <td class="r mono"><strong>${fmtBillNum(i.taka || 0)}</strong></td>
+                  <td><button class="btn btn-teal btn-sm" onclick="event.stopPropagation();startBillFromIou('${esc(i.id)}')">Enter Bill</button></td>
+                </tr>`;
+              }).join('') || '<tr><td colspan="5" class="c" style="color:#64748B;">No Active IOU</td></tr>'}
+            </tbody>
+          </table></div>
+        </div>
+        <div class="two-col">
+          <div class="card">
+            <div class="toolbar"><h3>Used IOU (${esc(lbl)})</h3><span class="pill pill-green">${usedIous.length}</span></div>
+            <div class="table-wrap"><table>
+              <thead><tr><th>Date</th><th>Type</th><th>Route</th><th class="r">Taka</th><th>Status</th></tr></thead>
+              <tbody>
+                ${usedIous.map(i => `<tr>
+                  <td>${esc(fmtDateDMY(i.date))}</td><td>${esc(i.type || 'Delivery')}</td><td>${esc(i.territory || '')}</td>
+                  <td class="r mono">${fmtBillNum(i.taka || 0)}</td><td><span class="pill pill-green">Used</span></td>
+                </tr>`).join('') || '<tr><td colspan="5" class="c" style="color:#64748B;">No Used IOU</td></tr>'}
+              </tbody>
+            </table></div>
+          </div>
+          <div class="card">
+            <div class="toolbar"><h3>Online</h3><span class="pill pill-green">${online.length}</span></div>
+            ${online.length ? online.map(u => `
+              <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #F1F5F9;">
+                <div><strong>${esc(u.name)}</strong> <span class="pill pill-indigo">${esc(u.role === 'superadmin' ? 'RSM' : u.role === 'admin' ? 'DIC' : 'DA')}</span></div>
+                <div style="font-size:11px;color:#64748B;text-align:right;">${esc(u.location || '')} ${u.ip ? '• ' + esc(u.ip) : ''}</div>
+              </div>`).join('') : '<div style="color:#64748B;">No users online</div>'}
+          </div>
+        </div>`;
+      }
+
+      // Admin / Superadmin Dashboard
+      const billReqIous = mIous.filter(i => isBillRequiredIOU(i.type || 'Delivery'));
+      const checkingPending = mBills.filter(b => b.status === 'red').length;
+      const approvalPending = mBills.filter(b => b.status === 'orange').length;
+      const approvedCount = mBills.filter(b => b.status === 'green').length;
+      const daStats = {};
+      billReqIous.forEach(i => {
+        const dn = i.daName || 'Unknown';
+        if (!daStats[dn]) daStats[dn] = { iou: 0, bills: 0, check: 0, approve: 0, approved: 0 };
+        daStats[dn].iou++;
+      });
+      mBills.forEach(b => {
+        const dn = b.daName || 'Unknown';
+        if (!daStats[dn]) daStats[dn] = { iou: 0, bills: 0, check: 0, approve: 0, approved: 0 };
+        daStats[dn].bills++;
+        if (b.status === 'red') daStats[dn].check++;
+        else if (b.status === 'orange') daStats[dn].approve++;
+        else if (b.status === 'green') daStats[dn].approved++;
+      });
+
+      const iouPerDa = {};
+      mIous.forEach(i => {
+        const dn = i.daName || 'Unknown';
+        const amt = Number(i.taka || 0) + (i.extraPayable !== undefined && i.extraPayable !== null && i.extraPayable !== '' ? Number(i.extraPayable || 0) : 0);
+        iouPerDa[dn] = (iouPerDa[dn] || 0) + amt;
+      });
+      const billPerDa = {};
+      mBills.filter(b => b.status === 'green').forEach(b => {
+        const dn = b.daName || 'Unknown';
+        if (!billPerDa[dn]) billPerDa[dn] = { appr: 0, bund: 0 };
+        billPerDa[dn].appr += Number(b.totalAmount || 0);
+        billPerDa[dn].bund += Number(b.bundleQty || 0);
+      });
+      const summaryDAs = Array.from(new Set([...Object.keys(iouPerDa), ...Object.keys(billPerDa)])).sort();
+      let gIou = 0, gBill = 0, gBal = 0, gBund = 0;
+      const vsRows = summaryDAs.map(dn => {
+        const ti = iouPerDa[dn] || 0;
+        const bi = billPerDa[dn] || { appr: 0, bund: 0 };
+        const bal = bi.appr - ti;
+        gIou += ti; gBill += bi.appr; gBal += bal; gBund += bi.bund;
+        return `<tr>
+          <td>${esc(dn)}</td>
+          <td class="r mono">${ti.toFixed(2)}</td>
+          <td class="r mono">${bi.appr.toFixed(2)}</td>
+          <td class="r mono" style="color:${bal < 0 ? '#DC2626' : '#059669'};font-weight:700;">${bal.toFixed(2)}</td>
+          <td class="c mono">${bi.bund}</td>
+          <td class="c"><span class="pill ${bal < 0 ? 'pill-red' : 'pill-green'}">${bal < 0 ? 'Due' : 'Clear'}</span></td>
+        </tr>`;
+      }).join('');
+      const unbilled = billReqIous.filter(i => i.status !== 'used');
 
       return `${monthFilterHtml()}
       <div class="kpi-grid">
-        <div class="kpi" style="border-left-color:#059669;"><div class="lbl">Approved Bills (Tk)</div><div class="val">৳${money(approvedTotal)}</div></div>
-        <div class="kpi" style="border-left-color:#DC2626;"><div class="lbl">Pending Review</div><div class="val">${pendingCount}</div></div>
-        <div class="kpi" style="border-left-color:#D97706;"><div class="lbl">Checked (RSM Queue)</div><div class="val">${checkedCount}</div></div>
-        <div class="kpi" style="border-left-color:#4F46E5;"><div class="lbl">IOU Issued (Tk)</div><div class="val">৳${money(iouTotal)}</div></div>
-        <div class="kpi" style="border-left-color:#0891B2;"><div class="lbl">Online Users</div><div class="val">${online.length}</div></div>
+        <div class="kpi" style="border-left-color:#0891B2;"><div class="lbl">Total IOUs (Bill Req)</div><div class="val">${billReqIous.length}</div></div>
+        <div class="kpi" style="border-left-color:#4F46E5;"><div class="lbl">Total Bills</div><div class="val">${mBills.length}</div></div>
+        <div class="kpi" style="border-left-color:#D97706;"><div class="lbl">Checking Pending</div><div class="val">${checkingPending}</div></div>
+        <div class="kpi" style="border-left-color:#DC2626;"><div class="lbl">Approval Pending</div><div class="val">${approvalPending}</div></div>
+        <div class="kpi" style="border-left-color:#059669;"><div class="lbl">Approved</div><div class="val">${approvedCount}</div></div>
       </div>
-      <div class="card">
-        <h3>Online Now</h3>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;">
-          ${online.length ? online.map(u => `<span class="pill pill-green">${esc(u.name)} (${esc((u.role||'user').toUpperCase())})</span>`).join('') : '<span style="color:#64748B;">No active users</span>'}
+      <div class="two-col">
+        <div class="card">
+          <h3>DA Wise Status (${esc(lbl)})</h3>
+          <div class="table-wrap"><table>
+            <thead><tr><th>DA Name</th><th class="c">IOU</th><th class="c">Bills</th><th class="c">Checking</th><th class="c">Approval</th><th class="c">Approved</th></tr></thead>
+            <tbody>
+              ${Object.entries(daStats).sort().map(([dn, s]) => `<tr>
+                <td><strong>${esc(dn)}</strong></td>
+                <td class="c"><span class="pill pill-cyan">${s.iou}</span></td>
+                <td class="c"><span class="pill pill-indigo">${s.bills}</span></td>
+                <td class="c"><span class="pill pill-orange">${s.check}</span></td>
+                <td class="c"><span class="pill pill-red">${s.approve}</span></td>
+                <td class="c"><span class="pill pill-green">${s.approved}</span></td>
+              </tr>`).join('') || '<tr><td colspan="6" class="c" style="color:#64748B;">No data for ' + esc(lbl) + '</td></tr>'}
+            </tbody>
+          </table></div>
+        </div>
+        <div class="card">
+          <h3>Approved Bill vs IOU (${esc(lbl)})</h3>
+          <div class="table-wrap"><table>
+            <thead><tr><th>DA Name</th><th class="r">IOU</th><th class="r">Appr.Bill</th><th class="r">Balance</th><th class="c">Bund Qty</th><th class="c">Status</th></tr></thead>
+            <tbody>${vsRows || '<tr><td colspan="6" class="c" style="color:#64748B;">No Data</td></tr>'}</tbody>
+            <tfoot><tr style="background:#0B2545;color:#fff;font-weight:700;">
+              <td>GRAND TOTAL</td><td class="r mono">${gIou.toFixed(2)}</td><td class="r mono">${gBill.toFixed(2)}</td>
+              <td class="r mono">${gBal.toFixed(2)}</td><td class="c mono">${gBund}</td><td></td>
+            </tr></tfoot>
+          </table></div>
         </div>
       </div>
-      <div class="card">
-        <h3>Active Unbilled IOUs</h3>
-        <div class="table-wrap"><table>
-          <thead><tr><th>Date</th><th>DA</th><th>Type</th><th>Territory</th><th class="r">Taka</th><th>Action</th></tr></thead>
-          <tbody>
-            ${mIous.filter(i => i.status !== 'used' && (role !== 'user' || i.daKey === state.currentUser.key)).map(i => `
-              <tr><td>${esc(i.date)}</td><td>${esc(i.daName)}</td><td>${esc(i.type)}</td><td>${esc(i.territory)}</td>
-              <td class="r mono">৳${money(Number(i.taka||0)+Number(i.extraPayable||0))}</td>
-              <td><button class="btn btn-teal btn-sm" onclick="startBillFromIou('${esc(i.id)}')">Enter Bill</button></td></tr>
-            `).join('') || '<tr><td colspan="6" class="c" style="color:#64748B;">No active IOUs for this period.</td></tr>'}
-          </tbody>
-        </table></div>
+      <div class="two-col">
+        <div class="card">
+          <div class="toolbar"><h3>Unbilled IOU (${esc(lbl)})</h3><span class="pill pill-red">${unbilled.length}</span></div>
+          <div class="table-wrap" style="max-height:240px;"><table>
+            <thead><tr><th>Date</th><th>DA</th><th>Type</th><th>Route</th><th class="r">Amount</th></tr></thead>
+            <tbody>
+              ${unbilled.map(i => {
+                const diff = i.date ? Math.ceil(Math.abs(new Date() - new Date(i.date)) / 864e5) : 0;
+                return `<tr>
+                  <td>${esc(fmtDateDMY(i.date))} ${i.date ? `<span class="pill pill-orange">${diff}d</span>` : ''}</td>
+                  <td>${esc(i.daName || '')}</td>
+                  <td><span class="pill pill-indigo">${esc(i.type || 'Delivery')}</span></td>
+                  <td>${esc(i.territory || '')}</td>
+                  <td class="r mono" style="color:#DC2626;font-weight:700;">${fmtBillNum(i.taka || 0)}</td>
+                </tr>`;
+              }).join('') || '<tr><td colspan="5" class="c" style="color:#059669;">All clear</td></tr>'}
+            </tbody>
+          </table></div>
+        </div>
+        <div class="card">
+          <div class="toolbar"><h3>Online Users</h3><span class="pill pill-green">${online.length}</span></div>
+          ${online.length ? online.map(u => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #F1F5F9;">
+              <div><strong>${esc(u.name)}</strong> <span class="pill pill-indigo">${esc(u.role === 'superadmin' ? 'RSM' : u.role === 'admin' ? 'DIC' : 'DA')}</span></div>
+              <div style="font-size:11px;color:#64748B;text-align:right;">${esc(u.location || 'Online')} ${u.ip ? '• ' + esc(u.ip) : ''}</div>
+            </div>`).join('') : '<div style="color:#64748B;">No users online</div>'}
+        </div>
       </div>`;
+    }
+
+    const DELIVERY_MODES = ['Rickshaw', 'Auto', 'Bus', 'CNG', 'Van', 'Motorcycle', 'Tempo', 'Pickup', 'Daily Allowance', 'Labour Bill'];
+    const DELIVERY_DRAFT_KEY = 'bill_draft_data';
+    let deliveryAutoSaveTimer = null;
+
+    function loadLocalDeliveryDraft() {
+      if (state.editingBill) return;
+      try {
+        const raw = localStorage.getItem(DELIVERY_DRAFT_KEY);
+        if (!raw) return;
+        const d = JSON.parse(raw);
+        if (d && typeof d === 'object') {
+          state.editingBill = {
+            daKey: state.currentUser.key,
+            daName: state.currentUser.name,
+            depot: state.currentUser.depot || 'Kushtia',
+            depDate: d.depDate || todayIso(),
+            retDate: d.retDate || todayIso(),
+            submitDate: d.submitDate || todayIso(),
+            route: d.route || '',
+            mpo: d.mpo || '',
+            summaryNo: d.summary || '',
+            invoiceVal: Number(d.invoiceVal || 0),
+            returnVal: Number(d.returnVal || 0),
+            invoiceQty: Number(d.invoiceQty || 0),
+            bundleQty: Number(d.bundleQty || 0),
+            iouId: d.iouId || null,
+            iouAmount: Number(d.iouAmount || 0),
+            remarks: d.remarks || '',
+            expenses: Array.isArray(d.expenses) && d.expenses.length ? d.expenses : [{ date: d.depDate || todayIso(), from: '', to: '', mode: 'Rickshaw', amount: 0, da: 0, deduction: 0 }],
+            _isLocalDraft: true,
+          };
+        }
+      } catch {}
+    }
+
+    function saveLocalDeliveryDraft(d) {
+      if (d && d.id) return;
+      try {
+        localStorage.setItem(DELIVERY_DRAFT_KEY, JSON.stringify({
+          depDate: d.depDate, retDate: d.retDate, submitDate: d.submitDate,
+          route: d.route, mpo: d.mpo, summary: d.summaryNo,
+          invoiceVal: d.invoiceVal, returnVal: d.returnVal,
+          invoiceQty: d.invoiceQty, bundleQty: d.bundleQty,
+          iouId: d.iouId || null, iouAmount: d.iouAmount || 0,
+          remarks: d.remarks || '', expenses: d.expenses || []
+        }));
+        const st = document.getElementById('autoSaveStatus');
+        if (st) st.textContent = 'Draft Saved';
+      } catch {}
+    }
+
+    function triggerDeliveryAutoSave() {
+      if (state.editingBill && state.editingBill.id) return;
+      clearTimeout(deliveryAutoSaveTimer);
+      const st = document.getElementById('autoSaveStatus');
+      if (st) st.textContent = 'Typing...';
+      deliveryAutoSaveTimer = setTimeout(() => {
+        const d = captureEntryDraft();
+        state.editingBill = { ...d, _isLocalDraft: true };
+        saveLocalDeliveryDraft(d);
+      }, 600);
     }
 
     function startBillFromIou(iouId) {
       const iou = state.ious.find(x => x.id === iouId);
       if (!iou) return;
+      if (isNoBillIOU(iou.type || 'Delivery')) { toast('No bill required for ' + iou.type, true); return; }
       state.editingBill = {
-        daName: iou.daName, daKey: iou.daKey, depDate: iou.date, retDate: iou.date, submitDate: todayIso(),
-        route: iou.territory, mpo: iou.mpo, summaryNo: iou.summary, invoiceVal: iou.sales,
-        returnVal: iou.returnVal, soldVal: iou.soldVal, invoiceQty: iou.qty, bundleQty: iou.bundleQty,
-        iouId: iou.id, iouAmount: iou.taka, expenses: [{ date: iou.date, from: 'Kushtia', to: iou.territory || '', mode: 'Bus', amount: 0, da: 0, deduction: 0 }]
+        daName: iou.daName, daKey: iou.daKey, depot: state.users[iou.daKey]?.depot || 'Kushtia',
+        depDate: iou.date, retDate: iou.date, submitDate: iou.date,
+        route: iou.territory || '', mpo: iou.mpo || '', summaryNo: iou.summary || '',
+        invoiceVal: Number(iou.soldVal || iou.sales || 0),
+        returnVal: Number(iou.returnVal || 0),
+        soldVal: Number(iou.soldVal || iou.sales || 0) - Number(iou.returnVal || 0),
+        invoiceQty: Number(iou.qty || 0), bundleQty: Number(iou.bundleQty || 0),
+        iouId: iou.id, originalIouId: iou.id, iouAmount: Number(iou.taka || 0),
+        remarks: '',
+        expenses: [{ date: iou.date, from: '', to: '', mode: 'Rickshaw', amount: 0, da: 0, deduction: 0 }]
       };
       goTab('delivery_entry');
     }
 
+    function toggleQuickMode() {
+      const mode = document.getElementById('qMode')?.value || 'Rickshaw';
+      const isDA = mode === 'Daily Allowance';
+      const qFrom = document.getElementById('qFrom');
+      const qTo = document.getElementById('qTo');
+      const qAmt = document.getElementById('qAmt');
+      const qDa = document.getElementById('qDa');
+      if (qFrom) { qFrom.disabled = isDA; if (isDA) qFrom.value = ''; }
+      if (qTo) { qTo.disabled = isDA; if (isDA) qTo.value = ''; }
+      if (qAmt) { qAmt.disabled = isDA; if (isDA) qAmt.value = ''; }
+      if (qDa) { qDa.disabled = !isDA; if (!isDA) qDa.value = ''; }
+    }
+
+    function addQuickEntryRow() {
+      const mode = document.getElementById('qMode')?.value || 'Rickshaw';
+      const from = document.getElementById('qFrom')?.value.trim() || '';
+      const to = document.getElementById('qTo')?.value.trim() || '';
+      const amt = Number(document.getElementById('qAmt')?.value || 0);
+      const da = Number(document.getElementById('qDa')?.value || 0);
+      if (mode !== 'Daily Allowance' && mode !== 'Labour Bill' && !from && !to) {
+        toast('Enter From / To', true); return;
+      }
+      const d = captureEntryDraft();
+      d.expenses.push({ date: d.depDate || todayIso(), from: mode === 'Daily Allowance' ? '' : from, to: mode === 'Daily Allowance' ? '' : to, mode, amount: mode === 'Daily Allowance' ? 0 : amt, da: mode === 'Daily Allowance' ? da : 0, deduction: 0 });
+      state.editingBill = d;
+      saveLocalDeliveryDraft(d);
+      render();
+    }
+
+    function toggleExpRowMode(idx) {
+      const d = captureEntryDraft();
+      if (!d.expenses[idx]) return;
+      const isDA = d.expenses[idx].mode === 'Daily Allowance';
+      if (isDA) { d.expenses[idx].from = ''; d.expenses[idx].to = ''; d.expenses[idx].amount = 0; }
+      else { d.expenses[idx].da = 0; }
+      state.editingBill = d;
+      render();
+    }
+
+    function updateEntryTotalsLive() {
+      const inv = Number(document.getElementById('beSales')?.value || 0);
+      const ret = Number(document.getElementById('beReturn')?.value || 0);
+      const soldEl = document.getElementById('beSold');
+      if (soldEl) soldEl.value = inv - ret;
+      const b = state.editingBill || {};
+      let gTot = 0, dTot = 0, netTot = 0;
+      (b.expenses || []).forEach((_, idx) => {
+        const amt = Number(document.getElementById('exAmt_' + idx)?.value || 0);
+        const da = Number(document.getElementById('exDa_' + idx)?.value || 0);
+        const ded = Number(document.getElementById('exDed_' + idx)?.value || 0);
+        const rowNet = Math.max(0, amt + da - ded);
+        const totEl = document.getElementById('exTot_' + idx);
+        if (totEl) totEl.value = fmtBillNum(rowNet);
+        gTot += amt + da; dTot += ded; netTot += rowNet;
+      });
+      const dedEl = document.getElementById('entryDedTotal');
+      if (dedEl) dedEl.textContent = dTot.toFixed(2);
+      const gtEl = document.getElementById('entryGrandTotal');
+      if (gtEl) gtEl.textContent = fmtBillNum(netTot);
+      const cpEl = document.getElementById('entryCostPct');
+      if (cpEl) cpEl.textContent = inv > 0 ? ((netTot / inv) * 100).toFixed(2) + '%' : '0%';
+    }
+
     function viewDeliveryEntry() {
-      const b = state.editingBill || { depDate: todayIso(), retDate: todayIso(), submitDate: todayIso(), daName: state.currentUser.name, daKey: state.currentUser.key, expenses: [{ date: todayIso(), from: 'Kushtia', to: '', mode: 'Bus', amount: 0, da: 0, deduction: 0 }] };
+      if (!state.editingBill && state.currentUser.role === 'user') loadLocalDeliveryDraft();
+      const b = state.editingBill || {
+        depDate: todayIso(), retDate: todayIso(), submitDate: todayIso(),
+        daName: state.currentUser.name, daKey: state.currentUser.key,
+        depot: state.currentUser.depot || 'Kushtia',
+        expenses: [{ date: todayIso(), from: '', to: '', mode: 'Rickshaw', amount: 0, da: 0, deduction: 0 }]
+      };
       const isEdit = Boolean(b.id);
-      const daOpts = Object.entries(state.users).filter(([, u]) => u && u.isActive !== false).map(([k, u]) => `<option value="${esc(k)}" ${b.daKey === k ? 'selected' : ''}>${esc(u.name)} (${esc(u.userId||k)})</option>`).join('');
-      const rows = (b.expenses || []).map((e, idx) => `
-        <tr>
-          <td><input type="date" id="exDate_${idx}" value="${esc(e.date || todayIso())}" /></td>
-          <td><input id="exFrom_${idx}" value="${esc(e.from || '')}" /></td>
-          <td><input id="exTo_${idx}" value="${esc(e.to || '')}" /></td>
-          <td><select id="exMode_${idx}">${['Bus','Van','Rickshaw','CNG','Bike','Auto','Train','Other'].map(m => `<option ${e.mode===m?'selected':''}>${m}</option>`).join('')}</select></td>
-          <td><input type="number" id="exAmt_${idx}" value="${esc(e.amount || 0)}" /></td>
-          <td><input type="number" id="exDa_${idx}" value="${esc(e.da || 0)}" /></td>
-          <td><input type="number" id="exDed_${idx}" value="${esc(e.deduction || 0)}" ${state.currentUser.role === 'user' ? 'disabled' : ''} /></td>
+      const isApprovedEdit = Boolean(b.id && b.status === 'green' && state.currentUser.role !== 'user');
+      const showDedCol = isApprovedEdit || (state.currentUser.role !== 'user' && isEdit);
+      const daOpts = Object.entries(state.users).filter(([, u]) => u && u.isActive !== false).map(([k, u]) => `<option value="${esc(k)}" ${b.daKey === k ? 'selected' : ''}>${esc(u.name)} (${esc(u.userId || k)})</option>`).join('');
+      let grossSum = 0, dedSum = 0, netSum = 0;
+      const rows = (b.expenses || []).map((e, idx) => {
+        const isDA = e.mode === 'Daily Allowance';
+        const amt = Number(e.amount || 0);
+        const da = Number(e.da || 0);
+        const ded = Number(e.deduction || 0);
+        const rowNet = Math.max(0, amt + da - ded);
+        grossSum += amt + da; dedSum += ded; netSum += rowNet;
+        return `<tr>
+          <td><input type="date" id="exDate_${idx}" value="${esc(e.date || todayIso())}" oninput="triggerDeliveryAutoSave()" /></td>
+          <td><input id="exFrom_${idx}" value="${esc(e.from || '')}" ${isDA ? 'disabled' : ''} oninput="triggerDeliveryAutoSave()" /></td>
+          <td><input id="exTo_${idx}" value="${esc(e.to || '')}" ${isDA ? 'disabled' : ''} oninput="triggerDeliveryAutoSave()" /></td>
+          <td><select id="exMode_${idx}" onchange="toggleExpRowMode(${idx})">${DELIVERY_MODES.map(m => `<option ${e.mode === m ? 'selected' : ''}>${m}</option>`).join('')}</select></td>
+          <td><input type="number" id="exAmt_${idx}" value="${esc(amt)}" ${isDA ? 'disabled' : ''} oninput="updateEntryTotalsLive();triggerDeliveryAutoSave()" /></td>
+          <td><input type="number" id="exDa_${idx}" value="${esc(da)}" ${!isDA ? 'disabled' : ''} oninput="updateEntryTotalsLive();triggerDeliveryAutoSave()" /></td>
+          ${showDedCol ? `<td><input type="number" step="any" min="0" id="exDed_${idx}" value="${esc(ded)}" style="color:#DC2626;font-weight:700;" oninput="updateEntryTotalsLive()" /></td>` : ''}
+          <td><input id="exTot_${idx}" value="${esc(fmtBillNum(rowNet))}" readonly class="r mono" /></td>
           <td class="c"><button class="btn btn-danger btn-sm" onclick="removeExpRow(${idx})">×</button></td>
-        </tr>`).join('');
+        </tr>`;
+      }).join('');
+      const inv = Number(b.invoiceVal || 0);
+      const ret = Number(b.returnVal || 0);
+      const sold = inv - ret;
+      const costPct = inv > 0 ? ((netSum / inv) * 100).toFixed(2) + '%' : '0%';
 
       return `<div class="card">
         <div class="toolbar">
-          <h3>${isEdit ? 'Edit Delivery Bill' : 'New Delivery Expense Bill'}</h3>
-          <div style="display:flex;gap:8px;">
+          <div>
+            <h3 style="margin:0;">${isApprovedEdit ? 'Edit Approved Delivery Bill (IOU stays USED, Deduction Editable)' : (isEdit ? 'Edit Delivery Bill' : 'MONICO PHARMA LTD — Delivery Expense Bill')}</h3>
+            ${b.iouId ? `<small style="color:#0D9488;font-weight:700;">Linked IOU: ৳${money(b.iouAmount || 0)} (${esc(b.iouId.slice(0, 10))})</small>` : ''}
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span id="autoSaveStatus" style="font-size:12px;color:#059669;font-weight:600;">${b._isLocalDraft ? 'Draft Restored' : ''}</span>
             <label class="btn btn-outline btn-sm" style="margin:0;cursor:pointer;">
               Import Excel (.xlsx)
               <input type="file" accept=".xlsx,.xls,.csv" style="display:none;" onchange="importDeliveryExcel(this.files[0])" />
             </label>
-            ${isEdit ? `<button class="btn btn-outline btn-sm" onclick="state.editingBill=null;goTab('delivery_history');">Cancel</button>` : ''}
+            ${isEdit ? `<button class="btn btn-outline btn-sm" onclick="state.editingBill=null;goTab('${isApprovedEdit ? 'delivery_approved' : 'delivery_history'}');">Cancel</button>` : ''}
           </div>
         </div>
         <div class="grid">
-          <div><label>Delivery Assistant</label><select id="beDa">${daOpts}</select></div>
-          <div><label>Departure Date</label><input id="beDep" type="date" value="${esc(b.depDate || todayIso())}" /></div>
-          <div><label>Return Date</label><input id="beRet" type="date" value="${esc(b.retDate || todayIso())}" /></div>
-          <div><label>Bill Submit Date</label><input id="beSub" type="date" value="${esc(b.submitDate || todayIso())}" /></div>
-          <div><label>Route / Territory</label><input id="beRoute" value="${esc(b.route || '')}" /></div>
-          <div><label>MPO</label><input id="beMpo" value="${esc(b.mpo || '')}" /></div>
-          <div><label>Summary No</label><input id="beSum" value="${esc(b.summaryNo || '')}" /></div>
-          <div><label>TP Sales (Tk)</label><input id="beSales" type="number" value="${esc(b.invoiceVal || 0)}" /></div>
-          <div><label>Return Val (Tk)</label><input id="beReturn" type="number" value="${esc(b.returnVal || 0)}" /></div>
-          <div><label>Invoice Qty</label><input id="beQty" type="number" value="${esc(b.invoiceQty || 0)}" /></div>
-          <div><label>Bundle Qty</label><input id="beBundle" type="number" value="${esc(b.bundleQty || 0)}" /></div>
-          <div><label>Remarks</label><input id="beRemarks" value="${esc(b.remarks || '')}" /></div>
+          <div><label>Name Of DA</label>${state.currentUser.role === 'user' || isEdit ? `<input value="${esc(b.daName || state.currentUser.name)}" readonly /><input type="hidden" id="beDa" value="${esc(b.daKey || state.currentUser.key)}" />` : `<select id="beDa">${daOpts}</select>`}</div>
+          <div><label>Depot</label><input id="beDepot" value="${esc(b.depot || 'Kushtia')}" readonly /></div>
+          <div><label>Departure</label><input id="beDep" type="date" value="${esc(b.depDate || todayIso())}" oninput="triggerDeliveryAutoSave()" /></div>
+          <div><label>Return</label><input id="beRet" type="date" value="${esc(b.retDate || todayIso())}" oninput="triggerDeliveryAutoSave()" /></div>
+          <div><label>Bill Date</label><input id="beSub" type="date" value="${esc(b.submitDate || todayIso())}" oninput="triggerDeliveryAutoSave()" /></div>
+          <div><label>Route</label><input id="beRoute" value="${esc(b.route || '')}" placeholder="Route Name" oninput="triggerDeliveryAutoSave()" /></div>
+          <div><label>MPO</label><input id="beMpo" value="${esc(b.mpo || '')}" oninput="triggerDeliveryAutoSave()" /></div>
+          <div><label>Summary No</label><input id="beSum" value="${esc(b.summaryNo || '')}" oninput="triggerDeliveryAutoSave()" /></div>
+          <div><label>TP Sales (Tk)</label><input id="beSales" type="number" value="${esc(inv)}" oninput="updateEntryTotalsLive();triggerDeliveryAutoSave()" /></div>
+          <div><label>Return Value (Tk)</label><input id="beReturn" type="number" value="${esc(ret)}" oninput="updateEntryTotalsLive();triggerDeliveryAutoSave()" /></div>
+          <div><label>Sold Value (Tk)</label><input id="beSold" type="number" value="${esc(sold)}" readonly /></div>
+          <div><label>Invoice Qty</label><input id="beQty" type="number" value="${esc(b.invoiceQty || 0)}" oninput="triggerDeliveryAutoSave()" /></div>
+          <div><label>Bundle Qty</label><input id="beBundle" type="number" value="${esc(b.bundleQty || 0)}" oninput="triggerDeliveryAutoSave()" /></div>
+          <div><label>Remarks</label><input id="beRemarks" value="${esc(b.remarks || '')}" placeholder="Notes..." oninput="triggerDeliveryAutoSave()" /></div>
+        </div>
+        <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:10px;margin:10px 0;">
+          <div style="font-weight:700;font-size:12.5px;color:var(--navy);margin-bottom:6px;">Quick Entry <small style="color:#64748B;font-weight:400;">(Excel columns: Date, From, To, Mode, Amount, DA)</small></div>
+          <div class="grid" style="margin-bottom:0;">
+            <div><label>From</label><input id="qFrom" placeholder="From" /></div>
+            <div><label>To</label><input id="qTo" placeholder="To" /></div>
+            <div><label>Mode</label><select id="qMode" onchange="toggleQuickMode()">${DELIVERY_MODES.map(m => `<option>${m}</option>`).join('')}</select></div>
+            <div><label>Amount</label><input id="qAmt" type="number" placeholder="0" /></div>
+            <div><label>DA Exp</label><input id="qDa" type="number" placeholder="0" disabled /></div>
+            <div style="display:flex;align-items:end;"><button class="btn btn-success btn-sm" style="width:100%;" onclick="addQuickEntryRow()">+ Add</button></div>
+          </div>
         </div>
         <div class="table-wrap" style="margin:10px 0;">
           <table>
-            <thead><tr><th>Date</th><th>From</th><th>To</th><th>Mode</th><th>Amount</th><th>DA</th><th>Deduction</th><th></th></tr></thead>
+            <thead><tr><th>Date</th><th>From</th><th>To</th><th>Mode</th><th>Amount</th><th>DA</th>${showDedCol ? '<th>Deduction</th>' : ''}<th>Total</th><th>X</th></tr></thead>
             <tbody>${rows}</tbody>
+            <tfoot>
+              ${showDedCol ? `<tr><td colspan="6" class="r">Total Deduction:</td><td colspan="3" class="r mono" style="color:#DC2626;" id="entryDedTotal">${dedSum.toFixed(2)}</td></tr>` : ''}
+              <tr><td colspan="${showDedCol ? 7 : 6}" class="r">${showDedCol ? 'Payable Total:' : 'Grand Total:'}</td><td colspan="2" class="r mono" id="entryGrandTotal">${fmtBillNum(netSum)}</td></tr>
+              <tr><td colspan="${showDedCol ? 7 : 6}" class="r">Cost (%):</td><td colspan="2" class="r mono" id="entryCostPct">${costPct}</td></tr>
+            </tfoot>
           </table>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-outline" onclick="addExpRow()">+ Add Expense Row</button>
-          <button class="btn btn-warn" onclick="saveDeliveryBill('draft')">Save Draft</button>
-          <button class="btn btn-teal" onclick="saveDeliveryBill('${isEdit && b.status === 'green' ? 'green' : 'red'}')">${isEdit ? 'Update Bill' : 'Submit Bill'}</button>
+          <button class="btn btn-outline" onclick="addExpRow()">+ Row</button>
+          <button class="btn btn-danger" onclick="clearDeliveryEntryForm()">Clear</button>
+          ${!isApprovedEdit ? `<button class="btn btn-warn" onclick="saveDeliveryBill('draft')">Save Draft</button>` : ''}
+          <button class="btn btn-teal" onclick="saveDeliveryBill('${isApprovedEdit ? 'green' : 'red'}')">${isApprovedEdit ? 'Update Approved Bill' : (isEdit ? 'Update Bill' : 'Submit Bill')}</button>
         </div>
       </div>`;
     }
 
+    function clearDeliveryEntryForm() {
+      localStorage.removeItem(DELIVERY_DRAFT_KEY);
+      state.editingBill = null;
+      render();
+    }
+
     function captureEntryDraft() {
       const b = state.editingBill || {};
-      const expenses = (b.expenses || []).map((_, idx) => ({
+      const expenses = (b.expenses || []).map((old, idx) => ({
         date: document.getElementById('exDate_' + idx)?.value || todayIso(),
         from: document.getElementById('exFrom_' + idx)?.value || '',
         to: document.getElementById('exTo_' + idx)?.value || '',
-        mode: document.getElementById('exMode_' + idx)?.value || 'Bus',
+        mode: document.getElementById('exMode_' + idx)?.value || 'Rickshaw',
         amount: Number(document.getElementById('exAmt_' + idx)?.value || 0),
         da: Number(document.getElementById('exDa_' + idx)?.value || 0),
-        deduction: Number(document.getElementById('exDed_' + idx)?.value || 0),
+        deduction: document.getElementById('exDed_' + idx) ? Number(document.getElementById('exDed_' + idx).value || 0) : Number(old.deduction || 0),
       }));
-      const daKey = document.getElementById('beDa')?.value || state.currentUser.key;
+      const daKey = document.getElementById('beDa')?.value || b.daKey || state.currentUser.key;
+      const inv = Number(document.getElementById('beSales')?.value || 0);
+      const ret = Number(document.getElementById('beReturn')?.value || 0);
       return {
         ...b,
         daKey,
-        daName: state.users[daKey]?.name || state.currentUser.name,
+        daName: state.users[daKey]?.name || b.daName || state.currentUser.name,
+        depot: document.getElementById('beDepot')?.value || b.depot || state.users[daKey]?.depot || 'Kushtia',
         depDate: document.getElementById('beDep')?.value || todayIso(),
         retDate: document.getElementById('beRet')?.value || todayIso(),
         submitDate: document.getElementById('beSub')?.value || todayIso(),
         route: document.getElementById('beRoute')?.value || '',
         mpo: document.getElementById('beMpo')?.value || '',
         summaryNo: document.getElementById('beSum')?.value || '',
-        invoiceVal: Number(document.getElementById('beSales')?.value || 0),
-        returnVal: Number(document.getElementById('beReturn')?.value || 0),
+        invoiceVal: inv,
+        returnVal: ret,
+        soldVal: inv - ret,
         invoiceQty: Number(document.getElementById('beQty')?.value || 0),
         bundleQty: Number(document.getElementById('beBundle')?.value || 0),
         remarks: document.getElementById('beRemarks')?.value || '',
         expenses,
       };
     }
-    function addExpRow() { const d = captureEntryDraft(); d.expenses.push({ date: d.depDate, from: '', to: '', mode: 'Bus', amount: 0, da: 0, deduction: 0 }); state.editingBill = d; render(); }
-    function removeExpRow(idx) { const d = captureEntryDraft(); d.expenses.splice(idx, 1); state.editingBill = d; render(); }
+    function addExpRow() { const d = captureEntryDraft(); d.expenses.push({ date: d.depDate, from: '', to: '', mode: 'Rickshaw', amount: 0, da: 0, deduction: 0 }); state.editingBill = d; render(); }
+    function removeExpRow(idx) {
+      const d = captureEntryDraft();
+      if (d.expenses.length > 1) d.expenses.splice(idx, 1);
+      else d.expenses[0] = { date: d.depDate, from: '', to: '', mode: 'Rickshaw', amount: 0, da: 0, deduction: 0 };
+      state.editingBill = d;
+      render();
+    }
     async function importDeliveryExcel(file) {
       if (!file || typeof XLSX === 'undefined') { toast('Excel parser unavailable', true); return; }
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
-      const sheet = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(sheet);
-      const d = captureEntryDraft();
-      const parsed = rows.map(r => ({
-        date: String(r.Date || r.date || d.depDate),
-        from: String(r.From || r.from || ''),
-        to: String(r.To || r.to || ''),
-        mode: String(r.Mode || r.mode || 'Bus'),
-        amount: Number(r.Amount || r.amount || 0),
-        da: Number(r.DA || r.da || 0),
-        deduction: 0,
-      })).filter(x => x.from || x.to || x.amount > 0);
-      if (parsed.length) { d.expenses = parsed; state.editingBill = d; render(); toast(`Imported ${parsed.length} rows`); }
-      else toast('No valid expense rows found', true);
+      try {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: true });
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const arrRows = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+        const d = captureEntryDraft();
+        const parsed = [];
+        let startIdx = 0;
+        if (arrRows.length > 0 && typeof arrRows[0][0] === 'string' && arrRows[0][0].toLowerCase().includes('date')) startIdx = 1;
+        for (let i = startIdx; i < arrRows.length; i++) {
+          const row = arrRows[i];
+          if (!row || !row.length) continue;
+          let dateVal = d.depDate;
+          if (row[0]) {
+            if (row[0] instanceof Date && !isNaN(row[0].getTime())) dateVal = row[0].toISOString().split('T')[0];
+            else if (typeof row[0] === 'number') dateVal = new Date((row[0] - 25569) * 86400 * 1000).toISOString().split('T')[0];
+            else {
+              const d2 = new Date(row[0]);
+              dateVal = !isNaN(d2.getTime()) ? d2.toISOString().split('T')[0] : String(row[0]);
+            }
+          }
+          let from = String(row[1] || '');
+          let to = String(row[2] || '');
+          const mode = String(row[3] || 'Rickshaw');
+          let amount = parseFloat(row[4]) || 0;
+          let da = parseFloat(row[5]) || 0;
+          if (mode === 'Daily Allowance') {
+            if (amount > 0 && da === 0) { da = amount; amount = 0; }
+            if (!from) from = '-';
+            if (!to) to = '-';
+          }
+          if (from || to || amount > 0 || da > 0) {
+            parsed.push({ date: dateVal, from, to, mode, amount, da, deduction: 0 });
+          }
+        }
+        if (parsed.length) {
+          d.expenses = parsed;
+          state.editingBill = d;
+          saveLocalDeliveryDraft(d);
+          render();
+          toast(`Imported ${parsed.length} rows`);
+        } else toast('No valid expense rows found', true);
+      } catch (e) {
+        toast('Error reading Excel (Columns: Date, From, To, Mode, Amount, DA)', true);
+      }
     }
     async function saveDeliveryBill(status) {
       const d = captureEntryDraft();
-      const gross = d.expenses.reduce((s, e) => s + e.amount + e.da, 0);
-      const ded = d.expenses.reduce((s, e) => s + e.deduction, 0);
+      if (!d.route.trim()) { toast('Fill Route before saving', true); return; }
+      const isApprovedEdit = Boolean(d.id && d.status === 'green' && state.currentUser.role !== 'user');
+      const finalStatus = isApprovedEdit ? 'green' : status;
+      const gross = d.expenses.reduce((s, e) => s + Number(e.amount || 0) + Number(e.da || 0), 0);
+      const ded = d.expenses.reduce((s, e) => s + Number(e.deduction || 0), 0);
       const net = Math.max(0, gross - ded);
       const [y, m] = extractYM(d.submitDate || d.depDate);
+      const targetYear = d.id && d.year ? d.year : y;
+      const targetMonth = d.id && d.month ? d.month : m;
+      const targetDaKey = d.id && d.daKey ? d.daKey : d.daKey;
       const id = d.id || newId('BILL');
       const rec = {
-        ...d, id, status,
+        ...d, id, status: finalStatus,
         soldVal: d.invoiceVal - d.returnVal,
         originalAmount: gross, deduction: ded, totalAmount: net,
-        depot: state.users[d.daKey]?.depot || 'Kushtia',
+        depot: d.depot || state.users[d.daKey]?.depot || 'Kushtia',
         timestamp: d.timestamp || Date.now(),
       };
-      delete rec.year; delete rec.month;
+      delete rec.year; delete rec.month; delete rec._isLocalDraft; delete rec.originalIouId;
       try {
-        await rtdbSet(`Bills/${y}/${m}/${d.daKey}/${id}`, rec);
-        const fullRec = { ...rec, year: y, month: m };
+        await rtdbSet(`Bills/${targetYear}/${targetMonth}/${targetDaKey}/${id}`, rec);
+        const fullRec = { ...rec, year: targetYear, month: targetMonth };
         const idx = state.bills.findIndex(x => x.id === id);
         if (idx >= 0) state.bills[idx] = fullRec;
         else state.bills.unshift(fullRec);
         if (d.iouId) {
           const iou = state.ious.find(x => x.id === d.iouId);
           if (iou) {
-            await rtdbUpdate(`IOU_List/${iou.year}/${iou.month}/${iou.daKey}/${iou.id}`, { status: 'used' });
-            iou.status = 'used';
+            const newIouStatus = isApprovedEdit ? 'used' : (finalStatus === 'draft' ? 'active' : 'used');
+            await rtdbUpdate(`IOU_List/${iou.year}/${iou.month}/${iou.daKey}/${iou.id}`, { status: newIouStatus });
+            iou.status = newIouStatus;
           }
         }
+        localStorage.removeItem(DELIVERY_DRAFT_KEY);
         state.editingBill = null;
-        toast(status === 'draft' ? 'Draft saved' : 'Delivery bill saved');
-        goTab(status === 'green' ? 'delivery_approved' : 'delivery_history');
+        toast(isApprovedEdit ? 'Approved Bill Updated (IOU stays USED)' : (finalStatus === 'draft' ? 'Draft saved' : 'Delivery bill saved'));
+        goTab(finalStatus === 'green' ? 'delivery_approved' : 'delivery_history');
       } catch (e) {
         toast('Save failed: ' + cleanErr(e), true);
       }
     }
 
+    function getFilteredApprovedBills() {
+      const daName = state.approvedFilterDa || '';
+      return state.bills
+        .filter(b => b.status === 'green' && inMonth(getBillDateStr(b), state.globalMonth) && (!daName || b.daName === daName))
+        .sort((a, b) => String(getBillDateStr(a)).localeCompare(String(getBillDateStr(b))));
+    }
+
     function viewDeliveryHistory(approvedOnly) {
       const role = state.currentUser.role;
-      let list = state.bills.filter(b => inMonth(b.submitDate || b.depDate, state.globalMonth));
-      if (approvedOnly) list = list.filter(b => b.status === 'green');
-      else if (role === 'user') list = list.filter(b => b.daKey === state.currentUser.key && b.status !== 'green');
-      else list = list.filter(b => b.status !== 'green' && b.status !== 'draft');
+      const allDAs = Array.from(new Set(state.bills.map(b => b.daName).filter(Boolean))).sort();
+      const filterKey = approvedOnly ? 'approvedFilterDa' : 'historyFilterDa';
+      const selectedDa = state[filterKey] || '';
+      let list = state.bills.filter(b => inMonth(getBillDateStr(b), state.globalMonth));
+      if (approvedOnly) {
+        list = getFilteredApprovedBills();
+      } else if (role === 'user') {
+        list = list.filter(b => (b.daKey === state.currentUser.key || b.daName === state.currentUser.name) && b.status !== 'green' && b.status !== 'draft');
+      } else if (role === 'admin') {
+        list = list.filter(b => b.status === 'red' && (!selectedDa || b.daName === selectedDa));
+      } else {
+        list = list.filter(b => b.status === 'orange' && (!selectedDa || b.daName === selectedDa));
+      }
+
+      let hIou = 0, hSales = 0, hOrig = 0, hPay = 0;
+      const rowsHtml = list.map(b => {
+        const sales = Number(b.invoiceVal || 0);
+        let iou = Number(b.iouAmount || 0);
+        if (!iou && b.iouId) {
+          const linkedIou = state.ious.find(x => x.id === b.iouId);
+          if (linkedIou) iou = Number(linkedIou.taka || 0);
+        }
+        const ded = Number(b.deduction || 0);
+        const payAmt = Number(b.totalAmount || 0);
+        const origAmt = Number(b.originalAmount || (payAmt + ded));
+        const userPct = sales > 0 ? ((origAmt / sales) * 100).toFixed(1) : '0';
+        const payPct = sales > 0 ? ((payAmt / sales) * 100).toFixed(1) : '0';
+        hIou += iou; hSales += sales; hOrig += origAmt; hPay += payAmt;
+
+        if (role === 'user') {
+          const isRed = b.status === 'red';
+          const statusBadge = isRed ? '<span class="pill pill-orange">Pending</span>' : '<span class="pill pill-cyan">Checked</span>';
+          return `<tr>
+            <td>${esc(fmtDateDMY(getBillDateStr(b)))}</td>
+            <td>${esc(b.daName)}</td>
+            <td>${esc(b.route || 'N/A')}</td>
+            <td class="r mono"><strong>${origAmt.toFixed(2)}</strong></td>
+            <td>${statusBadge}</td>
+            <td class="no-print"><div class="row-actions">
+              <button class="btn btn-primary btn-sm" onclick="printDelivery('${esc(b.id)}')">Print</button>
+              ${isRed ? `<button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>` : ''}
+            </div></td>
+          </tr>`;
+        }
+
+        const payDisplay = ded > 0 ? `<span style="color:#DC2626;text-decoration:line-through;margin-right:4px;">${origAmt.toFixed(2)}</span><span style="color:#059669;font-weight:700;">${payAmt.toFixed(2)}</span>` : payAmt.toFixed(2);
+        const stBadge = b.status === 'green' ? '<span class="pill pill-green">APPROVED</span>' : (b.status === 'orange' ? '<span class="pill pill-orange">CHECKED</span>' : '<span class="pill pill-red">PENDING</span>');
+        let acts = `<button class="btn btn-primary btn-sm" onclick="printDelivery('${esc(b.id)}')">Print</button>`;
+        if (approvedOnly) {
+          acts += ` <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button> <button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>`;
+        } else if (role === 'admin') {
+          acts += ` <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button> <button class="btn btn-warn btn-sm" onclick="openCutModal('${esc(b.id)}')">Check / Cut</button> <button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>`;
+        } else {
+          acts += ` <button class="btn btn-warn btn-sm" onclick="openCutModal('${esc(b.id)}')">Inspect / Cut</button> <button class="btn btn-success btn-sm" onclick="approveBill('${esc(b.id)}')">Approve</button>`;
+        }
+        return `<tr>
+          <td>${esc(fmtDateDMY(getBillDateStr(b)))}</td>
+          <td>${esc(b.daName)}</td>
+          <td>${esc(b.route || 'N/A')}</td>
+          <td class="r mono">${iou.toFixed(2)}</td>
+          <td class="r mono">${sales.toFixed(2)}</td>
+          <td class="r mono">${origAmt.toFixed(2)}</td>
+          <td class="r mono">${userPct}%</td>
+          ${approvedOnly || role === 'superadmin' ? `<td class="r mono">${payDisplay}</td><td class="r mono">${payPct}%</td>` : ''}
+          <td>${stBadge}</td>
+          <td class="no-print"><div class="row-actions">${acts}</div></td>
+        </tr>`;
+      }).join('');
+
+      const colCount = role === 'user' ? 6 : (approvedOnly || role === 'superadmin' ? 11 : 9);
+      const footHtml = list.length ? (
+        role === 'user'
+          ? `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hOrig.toFixed(2)}</td><td colspan="2"></td></tr>`
+          : (approvedOnly || role === 'superadmin'
+            ? `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hIou.toFixed(2)}</td><td class="r mono">${hSales.toFixed(2)}</td><td class="r mono">${hOrig.toFixed(2)}</td><td></td><td class="r mono">${hPay.toFixed(2)}</td><td colspan="3"></td></tr>`
+            : `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hIou.toFixed(2)}</td><td class="r mono">${hSales.toFixed(2)}</td><td class="r mono">${hOrig.toFixed(2)}</td><td colspan="3"></td></tr>`)
+      ) : '';
+
+      const batchDone = approvedOnly && state.approvedPrintIndex >= list.length && list.length > 0;
+      const batchStart = Math.min(state.approvedPrintIndex + 1, list.length);
+      const batchEnd = Math.min(state.approvedPrintIndex + 10, list.length);
 
       return `${monthFilterHtml()}
+      ${role !== 'user' ? `<div class="card no-print">
+        <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;">
+          <div style="min-width:220px;"><label>Filter DA</label>
+            <select onchange="state.${filterKey}=this.value;state.approvedPrintIndex=0;render();">
+              <option value="">All DAs</option>
+              ${allDAs.map(n => `<option value="${esc(n)}" ${selectedDa === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+            </select>
+          </div>
+          <button class="btn btn-outline btn-sm" onclick="state.${filterKey}='';state.approvedPrintIndex=0;render();">Clear Filter</button>
+        </div>
+      </div>` : ''}
       <div class="card">
         <div class="toolbar">
-          <h3>${approvedOnly ? 'Approved Bills History' : 'Pending & Checked Bills'} (${list.length})</h3>
-          ${approvedOnly && list.length ? `<button class="btn btn-primary btn-sm no-print" onclick="printBatchDelivery()">Print Batch (10/page)</button>` : ''}
+          <div>
+            <h3 style="margin:0;">${approvedOnly ? 'Approved Bills History' : (role === 'superadmin' ? 'Checked Bills (Approval Queue)' : 'Pending & Checked Bills')} (${list.length})</h3>
+            ${approvedOnly ? '<small style="color:#059669;">Edit = IOU stays used, deduction editable • Delete = IOU becomes active</small>' : ''}
+          </div>
+          ${approvedOnly && list.length ? `<div style="display:flex;gap:6px;align-items:center;">
+            <button class="btn btn-primary btn-sm no-print" ${batchDone ? 'disabled' : ''} onclick="printBatchDelivery()">${batchDone ? 'All Printed' : `Print Next 10 (${batchStart}-${batchEnd} of ${list.length})`}</button>
+            ${state.approvedPrintIndex > 0 ? `<button class="btn btn-outline btn-sm no-print" onclick="state.approvedPrintIndex=0;render();">Reset Batch</button>` : ''}
+          </div>` : ''}
         </div>
         <div class="table-wrap"><table>
-          <thead><tr><th>Date</th><th>DA</th><th>Route</th><th class="r">Sales</th><th class="r">Net Bill</th><th>Status</th><th class="no-print">Actions</th></tr></thead>
-          <tbody>
-            ${list.map(b => {
-              const cls = b.status === 'green' ? 'pill-green' : b.status === 'orange' ? 'pill-orange' : 'pill-red';
-              const lbl = b.status === 'green' ? 'Approved' : b.status === 'orange' ? 'Checked' : (b.status === 'draft' ? 'Draft' : 'Pending');
-              return `<tr>
-                <td>${esc(b.submitDate || b.depDate)}</td><td>${esc(b.daName)}</td><td>${esc(b.route)}</td>
-                <td class="r mono">৳${money(b.invoiceVal)}</td><td class="r mono"><strong>৳${money(b.totalAmount)}</strong></td>
-                <td><span class="pill ${cls}">${lbl}</span></td>
-                <td class="no-print"><div class="row-actions">
-                  ${role !== 'user' && b.status === 'red' ? `<button class="btn btn-warn btn-sm" onclick="markChecked('${esc(b.id)}')">Check</button>` : ''}
-                  ${role !== 'user' && b.status === 'orange' ? `<button class="btn btn-success btn-sm" onclick="approveBill('${esc(b.id)}')">Approve</button>` : ''}
-                  <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button>
-                  <button class="btn btn-primary btn-sm" onclick="printDelivery('${esc(b.id)}')">Print</button>
-                  ${role !== 'user' || b.status === 'draft' ? `<button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>` : ''}
-                </div></td>
-              </tr>`;
-            }).join('') || '<tr><td colspan="7" class="c" style="color:#64748B;">No records found.</td></tr>'}
-          </tbody>
+          <thead><tr>
+            <th>Date</th><th>DA</th><th>Route</th>
+            ${role === 'user'
+              ? '<th class="r">Amount</th><th>Status</th><th class="no-print">Action</th>'
+              : `<th class="r">IOU</th><th class="r">TP Sales</th><th class="r">User Bill</th><th class="r">User %</th>${approvedOnly || role === 'superadmin' ? '<th class="r">Payable</th><th class="r">Payable %</th>' : ''}<th>Status</th><th class="no-print">Action</th>`}
+          </tr></thead>
+          <tbody>${rowsHtml || `<tr><td colspan="${colCount}" class="c" style="color:#64748B;">No records found for ${esc(monthLabel(state.globalMonth))}.</td></tr>`}</tbody>
+          ${footHtml ? `<tfoot style="background:#D1FAE5;font-weight:700;">${footHtml}</tfoot>` : ''}
         </table></div>
       </div>`;
     }
-    function editBill(id) { const b = state.bills.find(x => x.id === id); if (b) { state.editingBill = JSON.parse(JSON.stringify(b)); goTab('delivery_entry'); } }
+
+    function openCutModal(id) {
+      const b = state.bills.find(x => x.id === id);
+      if (!b) return;
+      const exps = normalizeExpenses(b.expenses);
+      const inv = Number(b.invoiceVal || 0);
+      const userBill = Number(b.originalAmount || b.totalAmount || 0);
+      const iou = Number(b.iouAmount || 0);
+      window._cutCtx = { id, inv, userBill, iou, exps: JSON.parse(JSON.stringify(exps)) };
+      const rows = exps.map((e, idx) => {
+        const amt = Number(e.amount || 0), da = Number(e.da || 0), ded = Number(e.deduction || 0);
+        const orig = amt + da, net = orig - ded;
+        return `<tr>
+          <td>${esc(fmtDateDMY(e.date))}</td><td>${esc(e.from || '')}</td><td>${esc(e.to || '')}</td><td>${esc(e.mode || '')}</td>
+          <td class="r mono">${amt}</td><td class="r mono">${da}</td>
+          <td><input id="cutDed_${idx}" type="number" step="any" min="0" value="${ded}" oninput="recalcCutModal()" style="width:85px;text-align:right;color:#DC2626;font-weight:700;" /></td>
+          <td class="r mono" id="cutRowTot_${idx}">${ded > 0 ? `<span style="text-decoration:line-through;color:#DC2626">${orig}</span> <span style="color:#059669;font-weight:700">${net}</span>` : net}</td>
+        </tr>`;
+      }).join('');
+      showModal('Bill Checking & Deduction', `
+        <div class="table-wrap" style="margin-bottom:10px;"><table>
+          <thead><tr><th>Date</th><th>From</th><th>To</th><th>Mode</th><th class="r">Amount</th><th class="r">DA</th><th>Deduction</th><th class="r">Total</th></tr></thead>
+          <tbody>${rows}</tbody>
+          <tfoot><tr style="font-weight:700;"><td colspan="7" class="r">Total Payable:</td><td class="r mono" style="color:#059669;" id="cutGrandTot">0.00</td></tr></tfoot>
+        </table></div>
+        <div class="table-wrap" style="margin-bottom:10px;"><table>
+          <thead><tr><th class="c">IOU</th><th class="c">TP Sales</th><th class="c">User Bill</th><th class="c">User %</th><th class="c">Payable</th><th class="c">Payable %</th><th class="c">Final</th></tr></thead>
+          <tbody><tr>
+            <td class="c mono">${iou.toFixed(2)}</td><td class="c mono">${inv.toFixed(2)}</td>
+            <td class="c mono">${userBill.toFixed(2)}</td><td class="c mono">${inv > 0 ? ((userBill / inv) * 100).toFixed(1) : 0}%</td>
+            <td class="c mono" id="cutSumPay">0.00</td><td class="c mono" id="cutSumPct">0%</td>
+            <td class="c mono" style="color:#059669;font-weight:700;" id="cutSumFinal">0.00</td>
+          </tr></tbody>
+        </table></div>
+        <div style="margin-bottom:12px;"><label>Remarks</label><input id="cutRemarks" value="${esc(b.remarks || '')}" placeholder="Checking remarks..." /></div>
+        <button class="btn btn-success" style="width:100%;" onclick="saveCutDeduction()">Save Checked Bill</button>
+      `);
+      recalcCutModal();
+    }
+    function recalcCutModal() {
+      const ctx = window._cutCtx; if (!ctx) return;
+      let gt = 0;
+      ctx.exps.forEach((e, idx) => {
+        const amt = Number(e.amount || 0), da = Number(e.da || 0);
+        const ded = Number(document.getElementById('cutDed_' + idx)?.value || 0);
+        const orig = amt + da, net = orig - ded;
+        const cell = document.getElementById('cutRowTot_' + idx);
+        if (cell) cell.innerHTML = ded > 0 ? `<span style="text-decoration:line-through;color:#DC2626">${orig}</span> <span style="color:#059669;font-weight:700">${net}</span>` : String(net);
+        gt += net;
+      });
+      const elGt = document.getElementById('cutGrandTot'); if (elGt) elGt.textContent = gt.toFixed(2);
+      const elPay = document.getElementById('cutSumPay'); if (elPay) elPay.textContent = gt.toFixed(2);
+      const elPct = document.getElementById('cutSumPct'); if (elPct) elPct.textContent = (ctx.inv > 0 ? ((gt / ctx.inv) * 100).toFixed(1) : 0) + '%';
+      const elFin = document.getElementById('cutSumFinal'); if (elFin) elFin.textContent = gt.toFixed(2);
+    }
+    async function saveCutDeduction() {
+      const ctx = window._cutCtx; if (!ctx) return;
+      const b = state.bills.find(x => x.id === ctx.id); if (!b) return;
+      let origAmt = 0, totalDed = 0, totalNet = 0;
+      const newExps = ctx.exps.map((e, idx) => {
+        const amt = Number(e.amount || 0), da = Number(e.da || 0);
+        const ded = Number(document.getElementById('cutDed_' + idx)?.value || 0);
+        origAmt += amt + da; totalDed += ded; totalNet += amt + da - ded;
+        return { date: e.date, from: e.from, to: e.to, mode: e.mode, amount: amt, da, deduction: ded };
+      });
+      const remarks = document.getElementById('cutRemarks')?.value || '';
+      const patch = { expenses: newExps, originalAmount: origAmt, deduction: totalDed, totalAmount: totalNet, status: 'orange', remarks };
+      if (state.currentUser.role === 'superadmin') patch.recheckedBy = state.currentUser.name;
+      else patch.checkedBy = state.currentUser.name;
+      try {
+        await rtdbUpdate(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`, patch);
+        Object.assign(b, patch);
+        closeModal();
+        render();
+        toast('Checked & saved');
+      } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
+    }
+
+    function editBill(id) {
+      const b = state.bills.find(x => x.id === id);
+      if (!b) return;
+      if (state.currentUser.role === 'user' && (b.status === 'orange' || b.status === 'green')) {
+        toast('This bill is already checked/approved. Cannot edit.', true); return;
+      }
+      state.editingBill = JSON.parse(JSON.stringify(b));
+      goTab('delivery_entry');
+    }
     async function markChecked(id) {
       const b = state.bills.find(x => x.id === id); if (!b) return;
       try {
@@ -1673,7 +2237,7 @@
       } catch (e) { toast('Update failed: ' + cleanErr(e), true); }
     }
     async function approveBill(id) {
-      const b = state.bills.find(x => x.id === id); if (!b) return;
+      const b = state.bills.find(x => x.id === id); if (!b || !confirm('Approve this bill?')) return;
       try {
         await rtdbUpdate(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`, { status: 'green', approvedBy: state.currentUser.name, recheckedBy: state.currentUser.name });
         b.status = 'green'; b.approvedBy = state.currentUser.name; b.recheckedBy = state.currentUser.name;
@@ -1682,7 +2246,14 @@
       } catch (e) { toast('Approve failed: ' + cleanErr(e), true); }
     }
     async function deleteBill(id) {
-      const b = state.bills.find(x => x.id === id); if (!b || !confirm('Delete this bill?')) return;
+      const b = state.bills.find(x => x.id === id); if (!b) return;
+      if (state.currentUser.role === 'user' && (b.status === 'orange' || b.status === 'green')) {
+        toast('Checked/Approved bills cannot be deleted.', true); return;
+      }
+      const msg = b.status === 'green' && b.iouId
+        ? 'Delete this APPROVED bill?\n\nThe linked IOU will become ACTIVE again.'
+        : 'Delete this bill?';
+      if (!confirm(msg)) return;
       try {
         await rtdbRemove(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`);
         state.bills = state.bills.filter(x => x.id !== id);
@@ -1698,61 +2269,303 @@
       } catch (e) { toast('Delete failed: ' + cleanErr(e), true); }
     }
 
+    function getFilteredIous() {
+      return state.ious.filter(i => {
+        if (!inMonth(i.date, state.globalMonth)) return false;
+        if (state.iouFilterDa && i.daKey !== state.iouFilterDa && i.daName !== state.iouFilterDa) return false;
+        if (state.iouFilterStart && String(i.date || '') < state.iouFilterStart) return false;
+        if (state.iouFilterEnd && String(i.date || '') > state.iouFilterEnd) return false;
+        return true;
+      });
+    }
+    function calcIouTakaFromSuggest() {
+      const s = Number(document.getElementById('iouSales')?.value || 0);
+      const sug = Number(document.getElementById('iouSuggestPct')?.value || 0);
+      if (s > 0 && sug > 0) {
+        const tkEl = document.getElementById('iouTaka');
+        if (tkEl) tkEl.value = ((s * sug) / 100).toFixed(2);
+      }
+      calcIouLive();
+    }
+    function calcIouLive() {
+      const s = Number(document.getElementById('iouSales')?.value || 0);
+      const r = Number(document.getElementById('iouRet')?.value || 0);
+      const sold = s - r;
+      const t = Number(document.getElementById('iouTaka')?.value || 0);
+      const soldEl = document.getElementById('iouSold');
+      if (soldEl) soldEl.value = sold;
+      const pctEl = document.getElementById('iouPct');
+      if (pctEl) pctEl.value = sold > 0 ? ((t / sold) * 100).toFixed(2) : '0';
+    }
+    function calcBillPaymentLive() {
+      const t = Number(document.getElementById('iouTaka')?.value || 0);
+      const ex = Number(document.getElementById('iouExtraPay')?.value || 0);
+      const td = document.getElementById('iouTakaDisp'); if (td) td.value = t.toFixed(2);
+      const tot = document.getElementById('iouBpTot'); if (tot) tot.value = (t + ex).toFixed(2);
+    }
+    function onApprovedBillPaymentChange() {
+      const key = document.getElementById('iouBpBill')?.value || '';
+      const infoEl = document.getElementById('iouBpCalcInfo');
+      if (!key) {
+        window._bpPrevIou = null;
+        if (infoEl) infoEl.innerHTML = '';
+        return;
+      }
+      const bill = state.bills.find(b => b.id === key);
+      if (!bill || !bill.iouId) { window._bpPrevIou = null; return; }
+      const prevIou = state.ious.find(x => x.id === bill.iouId);
+      if (!prevIou) {
+        window._bpPrevIou = null;
+        if (infoEl) infoEl.innerHTML = '<div style="color:#DC2626;font-size:12px;">Previous IOU not found in loaded records.</div>';
+        return;
+      }
+      const iouAmt = Number(bill.iouAmount || prevIou.taka || 0);
+      const payAmt = Number(bill.totalAmount || 0);
+      const diff = payAmt - iouAmt;
+      const existingExtra = prevIou.extraPayable !== undefined && prevIou.extraPayable !== null && prevIou.extraPayable !== '' ? Number(prevIou.extraPayable) : diff;
+      window._bpPrevIou = prevIou;
+      document.getElementById('iouTaka').value = iouAmt.toFixed(2);
+      document.getElementById('iouTakaDisp').value = iouAmt.toFixed(2);
+      document.getElementById('iouExtraPay').value = existingExtra.toFixed(2);
+      document.getElementById('iouBpTot').value = (iouAmt + existingExtra).toFixed(2);
+      document.getElementById('iouSales').value = bill.invoiceVal || 0;
+      document.getElementById('iouRet').value = bill.returnVal || 0;
+      document.getElementById('iouQty').value = bill.invoiceQty || 0;
+      document.getElementById('iouBqty').value = bill.bundleQty || 0;
+      document.getElementById('iouTer').value = bill.route || '';
+      document.getElementById('iouMpo').value = bill.mpo || '';
+      document.getElementById('iouSum').value = bill.summaryNo || '';
+      if (bill.submitDate || bill.depDate) document.getElementById('iouDate').value = bill.submitDate || bill.depDate;
+      calcIouLive();
+      if (infoEl) {
+        infoEl.innerHTML = `<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:8px;font-size:12px;margin-top:6px;">
+          <strong>Approved Bill:</strong> ${payAmt.toFixed(2)} | <strong>Prev IOU:</strong> ${iouAmt.toFixed(2)} | <strong>Extra Payable:</strong> <span style="color:${diff >= 0 ? '#059669' : '#DC2626'};font-weight:700;">${diff.toFixed(2)}</span> | <strong>Total:</strong> ${(iouAmt + diff).toFixed(2)}
+          <div style="color:#64748B;margin-top:3px;">${diff >= 0 ? 'Company pays DA extra' : 'DA returns to company'} — updates previous IOU <code>${esc(prevIou.id.slice(0, 8))}</code> (no new IOU ID).</div>
+        </div>`;
+      }
+    }
+
     function viewIou() {
-      const daOpts = Object.entries(state.users).filter(([, u]) => u && u.isActive !== false).map(([k, u]) => `<option value="${esc(k)}">${esc(u.name)}</option>`).join('');
-      const list = state.ious.filter(i => inMonth(i.date, state.globalMonth));
+      const ed = state.editingIou;
+      const activeUsers = Object.entries(state.users).filter(([, u]) => u && u.isActive !== false && u.role !== 'admin' && u.role !== 'superadmin');
+      const formUsers = [...activeUsers];
+      if (ed && ed.daKey && !formUsers.some(([k]) => k === ed.daKey)) formUsers.push([ed.daKey, { name: (ed.daName || ed.daKey) + ' (Inactive)' }]);
+      const daOpts = formUsers.map(([k, u]) => `<option value="${esc(k)}" ${(ed ? ed.daKey === k : false) ? 'selected' : ''}>${esc(u.name)}</option>`).join('');
+      const allFilterUsers = Object.entries(state.users).filter(([, u]) => u && u.role !== 'admin' && u.role !== 'superadmin');
+
+      const curType = ed?.type || 'Delivery';
+      const isBillPay = curType === 'Bill Payment' || (ed && ed.extraPayable !== undefined && ed.extraPayable !== null && ed.extraPayable !== '');
+      const selectedDaKey = ed?.daKey || (formUsers[0]?.[0] || '');
+      const selectedDaName = state.users[selectedDaKey]?.name || ed?.daName || '';
+
+      // Approved bills eligible for Bill Payment settlement (>= Nov 2026)
+      const settledBillIds = new Set();
+      state.ious.forEach(x => {
+        if (x.linkedBillKey) {
+          const bid = String(x.linkedBillKey).split('|')[0];
+          if (bid && (!ed || ed.linkedBillKey !== x.linkedBillKey)) settledBillIds.add(bid);
+        }
+      });
+      const bpBills = state.bills.filter(b => {
+        if (b.status !== 'green' || !b.iouId) return false;
+        if (selectedDaName && b.daName !== selectedDaName) return false;
+        const dt = getBillDateStr(b);
+        if (!dt || dt < '2026-11-01') return false;
+        if (settledBillIds.has(b.id)) return false;
+        return Number(b.totalAmount || 0) - Number(b.iouAmount || 0) !== 0;
+      });
+
+      const list = getFilteredIous();
+      let tS = 0, tR = 0, tSo = 0, tQ = 0, tB = 0, tT = 0;
+      const rows = list.map((i, idx) => {
+        const sales = Number(i.sales || 0), ret = Number(i.returnVal || 0);
+        const sold = i.soldVal != null && i.soldVal !== '' ? Number(i.soldVal) : (sales - ret);
+        const qty = Number(i.qty || 0), bqty = Number(i.bundleQty || 0);
+        const hasExtra = i.extraPayable !== undefined && i.extraPayable !== null && i.extraPayable !== '';
+        const extraVal = hasExtra ? Number(i.extraPayable || 0) : 0;
+        const rowTaka = Number(i.taka || 0) + extraVal;
+        tS += sales; tR += ret; tSo += sold; tQ += qty; tB += bqty; tT += rowTaka;
+        const isUsed = i.status === 'used' || isNoBillIOU(i.type);
+        return `<tr>
+          <td class="c">${idx + 1}</td>
+          <td>${esc(fmtDateDMY(i.date))}</td><td>${esc(i.daName)}</td>
+          <td><span class="pill pill-cyan">${esc(i.type || 'Delivery')}</span></td>
+          <td>${esc(i.territory || '')}</td><td>${esc(i.mpo || '')}</td><td class="c">${esc(i.summary || '')}</td>
+          <td class="r mono">${sales}</td><td class="r mono">${ret}</td><td class="r mono">${sold}</td>
+          <td class="c mono">${qty}</td><td class="c mono">${bqty}</td>
+          <td class="r mono"><strong>${Number(i.taka || 0)}</strong>${hasExtra ? ` <span class="pill ${extraVal >= 0 ? 'pill-green' : 'pill-red'}">Ex:${extraVal.toFixed(2)}</span>` : ''}</td>
+          <td class="r mono">${esc(i.percent || 0)}%</td>
+          <td>${esc(i.remarks || '')}</td>
+          <td><div class="row-actions">
+            <span class="pill ${isUsed ? 'pill-green' : 'pill-orange'}">${isUsed ? 'Used' : 'Active'}</span>
+            <button class="btn btn-outline btn-sm" onclick="editIou('${esc(i.id)}')">Edit</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteIou('${esc(i.id)}')">Del</button>
+          </div></td>
+        </tr>`;
+      }).join('');
+      const totPct = tSo > 0 ? ((tT / tSo) * 100).toFixed(2) + '%' : '0%';
+      const invS = Number(ed?.sales || 0), retV = Number(ed?.returnVal || 0), soldV = invS - retV;
+
       return `${monthFilterHtml()}
       <div class="card">
-        <h3>New IOU Entry</h3>
-        <div class="grid">
-          <div><label>Date</label><input id="iouDate" type="date" value="${todayIso()}" /></div>
-          <div><label>DA</label><select id="iouDa">${daOpts}</select></div>
-          <div><label>Type</label><select id="iouType"><option>Delivery</option><option>Collection</option><option>Return</option><option>General</option><option>Bill Payment</option></select></div>
-          <div><label>Territory</label><input id="iouTer" /></div>
-          <div><label>TP Sales</label><input id="iouSales" type="number" value="0" /></div>
-          <div><label>Taka (IOU)</label><input id="iouTaka" type="number" value="0" /></div>
-          <div><label>Remarks</label><input id="iouRem" /></div>
+        <div class="toolbar">
+          <h3>${ed ? 'Edit IOU Entry' : 'IOU Entry Form'}</h3>
+          ${ed ? `<button class="btn btn-outline btn-sm" onclick="state.editingIou=null;window._bpPrevIou=null;render();">Cancel Edit</button>` : ''}
         </div>
-        <button class="btn btn-teal" onclick="saveIou()">Save IOU</button>
+        <div class="grid">
+          <div><label>Date</label><input id="iouDate" type="date" value="${esc(ed?.date || todayIso())}" /></div>
+          <div><label>DA Name</label><select id="iouDa" onchange="if(document.getElementById('iouType').value==='Bill Payment'){const d=captureIouDraft();state.editingIou=d;render();}"><option value="">-- Select DA --</option>${daOpts}</select></div>
+          <div><label>Territory</label><input id="iouTer" value="${esc(ed?.territory || '')}" /></div>
+          <div><label>MPO</label><input id="iouMpo" value="${esc(ed?.mpo || '')}" /></div>
+          <div><label>Summary</label><input id="iouSum" value="${esc(ed?.summary || '')}" /></div>
+          <div><label>TP Sales</label><input id="iouSales" type="number" value="${esc(invS)}" oninput="calcIouTakaFromSuggest()" /></div>
+          <div><label>Return</label><input id="iouRet" type="number" value="${esc(retV)}" oninput="calcIouLive()" /></div>
+          <div><label>Sold</label><input id="iouSold" type="number" value="${esc(soldV)}" readonly /></div>
+          <div><label>Invoice Qty</label><input id="iouQty" type="number" value="${esc(ed?.qty || 0)}" /></div>
+          <div><label>Bundle Qty</label><input id="iouBqty" type="number" value="${esc(ed?.bundleQty || 0)}" /></div>
+          <div><label>Taka</label><input id="iouTaka" type="number" value="${esc(ed?.taka || 0)}" oninput="calcIouLive()" /></div>
+          <div><label>%</label><input id="iouPct" value="${esc(ed?.percent || '0')}" readonly /></div>
+          <div><label>IOU Type</label><select id="iouType" onchange="const d=captureIouDraft();state.editingIou=d;render();">
+            <option value="Delivery" ${curType === 'Delivery' ? 'selected' : ''}>Delivery (Bill Req)</option>
+            <option value="Collection" ${curType === 'Collection' ? 'selected' : ''}>Collection (Bill Req)</option>
+            <option value="Return" ${curType === 'Return' ? 'selected' : ''}>Return (Bill Req)</option>
+            <option value="General" ${curType === 'General' ? 'selected' : ''}>General (No Bill)</option>
+            <option value="Bill Payment" ${curType === 'Bill Payment' ? 'selected' : ''}>Bill Payment (No Bill)</option>
+          </select></div>
+          <div><label>Suggest %</label><input id="iouSuggestPct" type="number" step="0.01" value="${esc(ed?.suggestPercent ?? 2.5)}" oninput="calcIouTakaFromSuggest()" /></div>
+        </div>
+        ${isBillPay ? `<div style="background:#F8FAFC;border:1px solid var(--navy);border-radius:10px;padding:10px;margin-bottom:10px;">
+          <label>Select Approved Bill (Nov-2026+ • Settles Prev IOU)</label>
+          <select id="iouBpBill" onchange="onApprovedBillPaymentChange()">
+            <option value="">-- Select Approved Bill --</option>
+            ${bpBills.map(b => {
+              const diff = Number(b.totalAmount || 0) - Number(b.iouAmount || 0);
+              return `<option value="${esc(b.id)}">${esc(fmtDateDMY(getBillDateStr(b)))} | ${esc(b.route || 'N/A')} | Appr: ${Number(b.totalAmount || 0).toFixed(2)} | IOU: ${Number(b.iouAmount || 0).toFixed(2)} | Extra: ${diff > 0 ? '+' : ''}${diff.toFixed(2)}</option>`;
+            }).join('')}
+          </select>
+          <div class="grid" style="margin-top:8px;margin-bottom:0;">
+            <div><label>Taka (Prev IOU)</label><input id="iouTakaDisp" type="number" value="${esc(ed?.taka || '')}" readonly /></div>
+            <div><label>Extra Payable (+/-)</label><input id="iouExtraPay" type="number" step="0.01" value="${esc(ed?.extraPayable || 0)}" oninput="calcBillPaymentLive()" /></div>
+            <div><label>Total (Taka+Extra)</label><input id="iouBpTot" value="${ed?.extraPayable != null ? (Number(ed?.taka || 0) + Number(ed?.extraPayable || 0)).toFixed(2) : ''}" readonly /></div>
+          </div>
+          <div id="iouBpCalcInfo"></div>
+        </div>` : ''}
+        <div style="margin-bottom:10px;"><label>Admin Remarks</label><input id="iouRem" value="${esc(ed?.remarks || '')}" placeholder="Enter remarks (shows on print)..." /></div>
+        <button class="btn btn-teal" onclick="saveIou()">${ed ? 'Update IOU Entry' : 'Save IOU Entry'}</button>
       </div>
       <div class="card">
         <div class="toolbar">
-          <h3>IOU Register (${list.length})</h3>
+          <h3>IOU List &amp; Management (${list.length})</h3>
           ${list.length ? `<button class="btn btn-primary btn-sm no-print" onclick="printIouRegister()">Print IOU Register</button>` : ''}
         </div>
+        <div class="grid no-print" style="background:#F8FAFC;padding:10px;border-radius:8px;margin-bottom:10px;">
+          <div><label>From</label><input type="date" value="${esc(state.iouFilterStart)}" onchange="state.iouFilterStart=this.value;render();" /></div>
+          <div><label>To</label><input type="date" value="${esc(state.iouFilterEnd)}" onchange="state.iouFilterEnd=this.value;render();" /></div>
+          <div><label>DA</label><select onchange="state.iouFilterDa=this.value;render();">
+            <option value="">All DA</option>
+            ${allFilterUsers.map(([k, u]) => `<option value="${esc(k)}" ${state.iouFilterDa === k ? 'selected' : ''}>${esc(u.name)}${u.isActive === false ? ' (Inactive)' : ''}</option>`).join('')}
+          </select></div>
+          <div style="display:flex;align-items:end;"><button class="btn btn-outline btn-sm" style="width:100%;" onclick="state.iouFilterDa='';state.iouFilterStart='';state.iouFilterEnd='';render();">Clear Filter</button></div>
+        </div>
         <div class="table-wrap"><table>
-          <thead><tr><th>Date</th><th>DA</th><th>Type</th><th>Territory</th><th class="r">Sales</th><th class="r">Taka</th><th>Status</th><th></th></tr></thead>
-          <tbody>
-            ${list.map(i => `<tr>
-              <td>${esc(i.date)}</td><td>${esc(i.daName)}</td><td>${esc(i.type)}</td><td>${esc(i.territory)}</td>
-              <td class="r mono">৳${money(i.sales)}</td>
-              <td class="r mono"><strong>৳${money(Number(i.taka||0)+Number(i.extraPayable||0))}</strong></td>
-              <td><span class="pill ${i.status==='used'?'pill-green':'pill-orange'}">${esc(i.status||'active')}</span></td>
-              <td><button class="btn btn-danger btn-sm" onclick="deleteIou('${esc(i.id)}')">Del</button></td>
-            </tr>`).join('') || '<tr><td colspan="8" class="c" style="color:#64748B;">No IOU entries found.</td></tr>'}
-          </tbody>
+          <thead><tr><th>#</th><th>Date</th><th>DA</th><th>Type</th><th>Territory</th><th>MPO</th><th>Summary</th><th class="r">TP Sales</th><th class="r">Ret</th><th class="r">Sold</th><th class="c">Inv Qty</th><th class="c">Bund Qty</th><th class="r">Taka</th><th class="r">%</th><th>Remarks</th><th>Action</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="16" class="c" style="color:#64748B;">No IOU entries found.</td></tr>'}</tbody>
+          <tfoot style="background:#FEF3C7;font-weight:700;">
+            <tr><td colspan="7" class="r">Total</td><td class="r mono">${tS.toFixed(2)}</td><td class="r mono">${tR.toFixed(2)}</td><td class="r mono">${tSo.toFixed(2)}</td><td class="c mono">${tQ}</td><td class="c mono">${tB}</td><td class="r mono">${tT.toFixed(2)}</td><td class="r mono">${totPct}</td><td></td><td></td></tr>
+          </tfoot>
         </table></div>
       </div>`;
     }
+    function captureIouDraft() {
+      const ed = state.editingIou || {};
+      const daKey = document.getElementById('iouDa')?.value || '';
+      return {
+        ...ed,
+        date: document.getElementById('iouDate')?.value || todayIso(),
+        daKey,
+        daName: state.users[daKey]?.name || daKey,
+        territory: document.getElementById('iouTer')?.value || '',
+        mpo: document.getElementById('iouMpo')?.value || '',
+        summary: document.getElementById('iouSum')?.value || '',
+        sales: Number(document.getElementById('iouSales')?.value || 0),
+        returnVal: Number(document.getElementById('iouRet')?.value || 0),
+        qty: Number(document.getElementById('iouQty')?.value || 0),
+        bundleQty: Number(document.getElementById('iouBqty')?.value || 0),
+        taka: Number(document.getElementById('iouTaka')?.value || 0),
+        percent: document.getElementById('iouPct')?.value || '0',
+        type: document.getElementById('iouType')?.value || 'Delivery',
+        suggestPercent: Number(document.getElementById('iouSuggestPct')?.value || 2.5),
+        remarks: document.getElementById('iouRem')?.value || '',
+      };
+    }
+    function editIou(id) {
+      const i = state.ious.find(x => x.id === id);
+      if (!i) return;
+      state.editingIou = JSON.parse(JSON.stringify(i));
+      window._bpPrevIou = i.extraPayable !== undefined && i.extraPayable !== null && i.extraPayable !== '' ? i : null;
+      render();
+    }
     async function saveIou() {
+      const iouType = document.getElementById('iouType').value;
+      if (iouType === 'Bill Payment') {
+        const bpBillId = document.getElementById('iouBpBill')?.value || '';
+        const targetIou = window._bpPrevIou || (state.editingIou && state.editingIou.id ? state.editingIou : null);
+        if (!targetIou) { toast('Select an Approved Bill for Bill Payment IOU', true); return; }
+        const extraPayable = Number(document.getElementById('iouExtraPay')?.value || 0);
+        const bObj = state.bills.find(b => b.id === bpBillId);
+        const linkedBillKey = bObj ? `${bObj.id}|${bObj.year}|${bObj.month}|${bObj.daName}|${bObj.iouId}` : (targetIou.linkedBillKey || '');
+        const patch = {
+          extraPayable,
+          linkedBillKey,
+          linkedBillSettledAt: Date.now(),
+          linkedBillSettledBy: state.currentUser.name,
+        };
+        try {
+          await rtdbUpdate(`IOU_List/${targetIou.year}/${targetIou.month}/${targetIou.daKey}/${targetIou.id}`, patch);
+          const idx = state.ious.findIndex(x => x.id === targetIou.id);
+          if (idx >= 0) Object.assign(state.ious[idx], patch);
+          state.editingIou = null; window._bpPrevIou = null;
+          render();
+          toast(`Previous IOU updated with Extra Payable ${extraPayable.toFixed(2)}`);
+        } catch (e) { toast('Update failed: ' + cleanErr(e), true); }
+        return;
+      }
       const date = document.getElementById('iouDate').value || todayIso();
       const daKey = document.getElementById('iouDa').value;
+      if (!daKey) { toast('Select DA', true); return; }
+      const ed = state.editingIou && state.editingIou.id ? state.editingIou : null;
       const [y, m] = extractYM(date);
-      const id = newId('IOU');
+      const id = ed ? ed.id : newId('IOU');
+      const targetYear = ed ? ed.year : y;
+      const targetMonth = ed ? ed.month : m;
+      const targetDaKey = ed ? ed.daKey : daKey;
+      const salesV = Number(document.getElementById('iouSales').value || 0);
+      const retV = Number(document.getElementById('iouRet').value || 0);
       const rec = {
-        id, date, daKey, daName: state.users[daKey]?.name || daKey,
-        type: document.getElementById('iouType').value,
+        id, date, daId: daKey, daKey, daName: state.users[daKey]?.name || daKey,
+        type: iouType,
         territory: document.getElementById('iouTer').value.trim(),
-        sales: Number(document.getElementById('iouSales').value || 0),
+        mpo: document.getElementById('iouMpo').value.trim(),
+        summary: document.getElementById('iouSum').value.trim(),
+        sales: salesV, returnVal: retV, soldVal: salesV - retV,
+        qty: Number(document.getElementById('iouQty').value || 0),
+        bundleQty: Number(document.getElementById('iouBqty').value || 0),
         taka: Number(document.getElementById('iouTaka').value || 0),
+        percent: document.getElementById('iouPct').value || '0',
+        suggestPercent: Number(document.getElementById('iouSuggestPct').value || 2.5),
         remarks: document.getElementById('iouRem').value.trim(),
-        status: 'active',
+        status: ed ? (isNoBillIOU(iouType) ? 'used' : (ed.status || 'active')) : (isNoBillIOU(iouType) ? 'used' : 'active'),
       };
       try {
-        await rtdbSet(`IOU_List/${y}/${m}/${daKey}/${id}`, rec);
-        state.ious.unshift({ ...rec, year: y, month: m });
+        if (ed) await rtdbUpdate(`IOU_List/${targetYear}/${targetMonth}/${targetDaKey}/${id}`, rec);
+        else await rtdbSet(`IOU_List/${targetYear}/${targetMonth}/${targetDaKey}/${id}`, rec);
+        const fullRec = { ...rec, year: targetYear, month: targetMonth };
+        const idx = state.ious.findIndex(x => x.id === id);
+        if (idx >= 0) state.ious[idx] = fullRec;
+        else state.ious.unshift(fullRec);
+        state.editingIou = null;
         render();
-        toast('IOU saved');
+        toast(ed ? 'IOU updated' : 'IOU saved');
       } catch (e) { toast('IOU save failed: ' + cleanErr(e), true); }
     }
     async function deleteIou(id) {
@@ -1760,6 +2573,7 @@
       try {
         await rtdbRemove(`IOU_List/${i.year}/${i.month}/${i.daKey}/${i.id}`);
         state.ious = state.ious.filter(x => x.id !== id);
+        if (state.editingIou && state.editingIou.id === id) state.editingIou = null;
         render();
         toast('IOU deleted');
       } catch (e) { toast('Delete failed: ' + cleanErr(e), true); }
@@ -1767,19 +2581,19 @@
 
     function getSummaryRowsForDa(daName) {
       const rows = state.bills
-        .filter(b => b.status === 'green' && (!daName || b.daName === daName) && inMonth(b.submitDate || b.depDate, state.globalMonth))
-        .sort((a, b) => String(a.submitDate || a.depDate || '').localeCompare(String(b.submitDate || b.depDate || '')));
+        .filter(b => b.status === 'green' && (!daName || b.daName === daName) && inMonth(getBillDateStr(b), state.globalMonth))
+        .sort((a, b) => String(getBillDateStr(a)).localeCompare(String(getBillDateStr(b))));
       return rows.map((b, i) => {
         const netSales = Number(b.soldVal != null && b.soldVal !== '' ? b.soldVal : (Number(b.invoiceVal || 0) - Number(b.returnVal || 0)));
         const netAmount = Number(b.totalAmount || 0);
         const sumDA = normalizeExpenses(b.expenses).reduce((s, e) => s + Number(e.da || 0), 0);
         const takaVal = netAmount - sumDA;
         const costPct = netSales > 0 ? (netAmount / netSales) * 100 : 0;
-        return { sl: i + 1, date: fmtDateDMY(b.submitDate || b.depDate), territory: b.route || 'N/A', type: 'Delivery', sales: netSales, taka: takaVal, da: sumDA, net: netAmount, cost: costPct };
+        return { sl: i + 1, date: fmtDateDMY(getBillDateStr(b)), territory: b.route || 'N/A', type: 'Delivery', sales: netSales, taka: takaVal, da: sumDA, net: netAmount, cost: costPct };
       });
     }
     function viewSummary() {
-      const approved = state.bills.filter(b => b.status === 'green' && inMonth(b.submitDate || b.depDate, state.globalMonth));
+      const approved = state.bills.filter(b => b.status === 'green' && inMonth(getBillDateStr(b), state.globalMonth));
       const daNames = Array.from(new Set(approved.map(b => b.daName).filter(Boolean))).sort();
       const selectedDa = state.summaryDa && daNames.includes(state.summaryDa) ? state.summaryDa : '';
       const agg = {};
@@ -1823,36 +2637,99 @@
       </div>`;
     }
 
+    function updateTopSheetCostLive() {
+      const sales = Number(document.getElementById('tsSales')?.value || 0);
+      state.topSheetSalesInput = document.getElementById('tsSales')?.value || '';
+      const grand = Number(document.getElementById('tsLiveGrand')?.dataset.val || 0);
+      const pct = sales > 0 ? ((grand / sales) * 100).toFixed(2) + '%' : '0.00%';
+      const c1 = document.getElementById('tsCostLive'); if (c1) c1.textContent = pct;
+      const c2 = document.getElementById('tsFootCost'); if (c2) c2.textContent = pct;
+    }
     function viewTopSheet() {
       const ym = state.globalMonth || todayIso().slice(0, 7);
+      const approved = state.bills.filter(b => b.status === 'green' && inMonth(getBillDateStr(b), ym));
+      const agg = {};
+      approved.forEach(b => { agg[b.daName] = (agg[b.daName] || 0) + Number(b.totalAmount || 0); });
+      const sortedDAs = Object.keys(agg).sort();
+      const grandTotal = sortedDAs.reduce((s, d) => s + agg[d], 0);
+      const salesNum = Number(state.topSheetSalesInput || 0);
+      const costPct = salesNum > 0 ? ((grandTotal / salesNum) * 100).toFixed(2) + '%' : '0.00%';
       return `${monthFilterHtml()}
       <div class="card">
-        <h3>Generate Monthly Top Sheet (${esc(monthLabel(ym))})</h3>
-        <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;">
-          <div><label>Total TP Sales (Tk)</label><input id="tsSales" type="number" style="width:220px;" placeholder="0" /></div>
-          <button class="btn btn-teal" onclick="generateTopSheet()">Generate &amp; Save Top Sheet</button>
+        <h3>Top Sheet Generator — Live Data Preview (${esc(monthLabel(ym))})</h3>
+        <div class="grid" style="margin-bottom:10px;">
+          <div><label>Select Month</label><input type="month" value="${esc(ym)}" onchange="state.globalMonth=this.value;render();" /></div>
+          <div><label>Total TP Sales (Input)</label><input id="tsSales" type="number" value="${esc(state.topSheetSalesInput)}" placeholder="0.00" oninput="updateTopSheetCostLive()" /></div>
+          <div><label>Delivery Cost %</label><div id="tsCostLive" style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-weight:700;color:#059669;">${costPct}</div></div>
+          <div style="display:flex;align-items:end;"><button class="btn btn-teal" style="width:100%;" onclick="generateTopSheet()">Generate Report</button></div>
         </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th class="c">Sl</th><th>Month</th><th>DA Name</th><th class="r">Total Bill Amount</th><th class="r">Net Amount</th><th class="r">Cost % (vs Sales)</th></tr></thead>
+          <tbody>
+            ${sortedDAs.map((dn, idx) => `<tr>
+              <td class="c">${idx + 1}</td><td>${esc(monthLabel(ym))}</td><td>${esc(dn)}</td>
+              <td class="r mono">${agg[dn].toFixed(2)}</td><td class="r mono"><strong>${agg[dn].toFixed(2)}</strong></td><td class="r">-</td>
+            </tr>`).join('') || `<tr><td colspan="6" class="c" style="color:#64748B;">No Approved Bills for ${esc(monthLabel(ym))}</td></tr>`}
+          </tbody>
+          <tfoot style="background:#E2E8F0;font-weight:700;">
+            <tr><td colspan="3" class="r">TOTAL:</td><td class="r mono">${grandTotal.toFixed(2)}</td><td class="r mono" id="tsLiveGrand" data-val="${grandTotal}">${grandTotal.toFixed(2)}</td><td class="r mono" id="tsFootCost">${costPct}</td></tr>
+          </tfoot>
+        </table></div>
+        <small style="color:#64748B;display:block;text-align:right;margin-top:4px;">* Based on Approved (Green) Bills only.</small>
       </div>
       <div class="card">
-        <h3>Saved Top Sheets (${state.topSheets.length})</h3>
+        <h3>Generated Reports History (${state.topSheets.length})</h3>
         <div class="table-wrap"><table>
-          <thead><tr><th>Report ID</th><th>Month</th><th>Generated By</th><th class="r">Sales</th><th class="r">Grand Total</th><th class="r">Cost %</th><th>Print</th></tr></thead>
+          <thead><tr><th class="c">#</th><th>Report ID</th><th>Month</th><th class="r">Grand Total (Net)</th><th>Generated On</th><th class="c">Actions</th></tr></thead>
           <tbody>
-            ${state.topSheets.map(r => `<tr>
-              <td class="mono"><strong>${esc(r.reportId)}</strong></td><td>${esc(r.monthLabel)}</td><td>${esc(r.generatedBy)}</td>
-              <td class="r mono">৳${money(r.sales)}</td><td class="r mono">৳${money(r.grandTotal)}</td><td class="r">${Number(r.costPercent||0).toFixed(2)}%</td>
-              <td><button class="btn btn-primary btn-sm" onclick="printTopSheet('${esc(r.reportId)}')">Print</button></td>
-            </tr>`).join('') || '<tr><td colspan="7" class="c">No reports yet.</td></tr>'}
+            ${state.topSheets.map((r, i) => {
+              const dt = r.generatedAt ? new Date(r.generatedAt).toLocaleDateString() + ' ' + new Date(r.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+              return `<tr>
+                <td class="c">${i + 1}</td>
+                <td class="mono"><span class="pill pill-indigo">${esc(r.reportId)}</span></td>
+                <td>${esc(r.monthLabel || r.month)}</td>
+                <td class="r mono"><strong>${Number(r.grandTotal || 0).toFixed(2)}</strong></td>
+                <td style="font-size:12px;color:#64748B;">${esc(dt)}</td>
+                <td class="c"><div class="row-actions" style="justify-content:center;">
+                  <button class="btn btn-outline btn-sm" onclick="viewTopSheetModal('${esc(r.reportId)}')">View</button>
+                  <button class="btn btn-primary btn-sm" onclick="printTopSheet('${esc(r.reportId)}')">Print</button>
+                </div></td>
+              </tr>`;
+            }).join('') || '<tr><td colspan="6" class="c">No reports generated yet.</td></tr>'}
           </tbody>
         </table></div>
       </div>`;
     }
+    function viewTopSheetModal(reportId) {
+      const r = state.topSheets.find(x => x.reportId === reportId);
+      if (!r) return;
+      const rows = Object.entries(r.details || {}).sort().map(([da, amt], i) =>
+        `<tr><td class="c">${i + 1}</td><td>${esc(r.monthLabel || r.month)}</td><td>${esc(da)}</td><td class="r mono">${Number(amt || 0).toFixed(2)}</td></tr>`
+      ).join('');
+      showModal('Top Sheet Report View', `
+        <div style="text-align:center;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:10px;">
+          <h4 style="margin:0;">MONICO PHARMA LTD</h4><div>Top Sheet Report</div>
+        </div>
+        <div style="font-weight:700;margin-bottom:10px;">ID: ${esc(r.reportId)} | Month: ${esc(r.monthLabel || r.month)}</div>
+        <table>
+          <thead><tr><th class="c">Sl</th><th>Month</th><th>DA Name</th><th class="r">Net Amount</th></tr></thead>
+          <tbody>${rows}</tbody>
+          <tfoot><tr style="font-weight:700;"><td colspan="3" class="r">TOTAL:</td><td class="r mono">${Number(r.grandTotal || 0).toFixed(2)}</td></tr></tfoot>
+        </table>
+        <div style="margin-top:12px;font-weight:700;">Total Sales: ${Number(r.sales || 0).toFixed(2)} | Cost %: ${Number(r.costPercent || 0).toFixed(2)}%</div>
+        <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:8px;">
+          <button class="btn btn-outline btn-sm" onclick="closeModal()">Close</button>
+          <button class="btn btn-primary btn-sm" onclick="closeModal();printTopSheet('${esc(r.reportId)}')">Print This Report</button>
+        </div>
+      `);
+    }
     async function generateTopSheet() {
       const ym = state.globalMonth || todayIso().slice(0, 7);
-      const sales = Number(document.getElementById('tsSales').value || 0);
-      const approved = state.bills.filter(b => b.status === 'green' && inMonth(b.submitDate || b.depDate, ym));
+      const sales = Number(document.getElementById('tsSales')?.value || 0);
+      const approved = state.bills.filter(b => b.status === 'green' && inMonth(getBillDateStr(b), ym));
       const details = {};
       approved.forEach(b => { details[b.daName] = (details[b.daName] || 0) + Number(b.totalAmount || 0); });
+      if (!Object.keys(details).length) { toast('No approved bills found for this month', true); return; }
       const grandTotal = Object.values(details).reduce((a, b) => a + b, 0);
       const reportId = genTopSheetSerial(ym);
       const [y, m] = ym.split('-');
@@ -1861,49 +2738,69 @@
         await rtdbSet(`TopSheets/${y}/${m}/${reportId}`, rec);
         state.topSheets.unshift(rec);
         render();
-        toast(`Generated ${reportId}`);
+        toast(`Report Generated: ${reportId}`);
       } catch (e) { toast('Failed to generate Top Sheet: ' + cleanErr(e), true); }
     }
 
     function viewUsers() {
+      const ek = state.editingUserKey;
+      const eu = ek ? state.users[ek] : null;
       const rows = Object.entries(state.users).map(([k, u]) => `<tr>
-        <td>${esc(u.userId || k)}</td><td><strong>${esc(u.name)}</strong></td><td>${esc(u.depot || 'Kushtia')}</td>
+        <td>${esc(u.userId || k)}</td><td><strong>${esc(u.name)}</strong>${u.isActive === false ? ' <small style="color:#DC2626;">(Inactive)</small>' : ''}</td><td>${esc(u.phone || '-')}</td><td>${esc(u.depot || 'Kushtia')}</td>
         <td><span class="pill pill-indigo">${esc((u.role || 'user').toUpperCase())}</span></td>
-        <td><span class="pill ${u.isActive !== false ? 'pill-green' : 'pill-red'}">${u.isActive !== false ? 'Active' : 'Disabled'}</span></td>
-        <td><button class="btn btn-outline btn-sm" onclick="toggleUserActive('${esc(k)}', ${u.isActive === false})">${u.isActive === false ? 'Activate' : 'Disable'}</button></td>
+        <td><span class="pill ${u.isActive !== false ? 'pill-green' : 'pill-red'}">${u.isActive !== false ? 'Active' : 'Deactivated'}</span></td>
+        <td><div class="row-actions">
+          <button class="btn btn-outline btn-sm" onclick="editUserRecord('${esc(k)}')">Edit</button>
+          <button class="btn btn-warn btn-sm" onclick="toggleUserActive('${esc(k)}', ${u.isActive === false})">${u.isActive === false ? 'Activate' : 'Disable'}</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteUserRecord('${esc(k)}')">Del</button>
+        </div></td>
       </tr>`).join('');
       return `<div class="card">
-        <h3>Create User Account</h3>
-        <div class="grid">
-          <div><label>User ID *</label><input id="uId" placeholder="DA-002" /></div>
-          <div><label>Full Name *</label><input id="uName" /></div>
-          <div><label>Phone</label><input id="uPhone" /></div>
-          <div><label>Depot</label><input id="uDepot" value="Kushtia" /></div>
-          <div><label>Role</label><select id="uRole"><option value="user">DA (user)</option><option value="admin">DIC (admin)</option><option value="superadmin">RSM (superadmin)</option></select></div>
-          <div><label>Password *</label><input id="uPass" type="password" /></div>
+        <div class="toolbar">
+          <h3>${eu ? 'Edit User Record' : 'New User Record'}</h3>
+          ${eu ? `<button class="btn btn-outline btn-sm" onclick="state.editingUserKey=null;render();">Cancel Edit</button>` : ''}
         </div>
-        <button class="btn btn-teal" onclick="createUser()">Create User</button>
+        <div class="grid">
+          <div><label>ID *</label><input id="uId" value="${esc(eu?.userId || '')}" placeholder="DA-002" /></div>
+          <div><label>Full Name *</label><input id="uName" value="${esc(eu?.name || '')}" /></div>
+          <div><label>Phone</label><input id="uPhone" value="${esc(eu?.phone || '')}" /></div>
+          <div><label>Depot</label><input id="uDepot" value="${esc(eu?.depot || 'Kushtia')}" /></div>
+          <div><label>Username</label><input id="uUsername" value="${esc(eu?.username || '')}" placeholder="Login ID" /></div>
+          <div><label>Role</label><select id="uRole">
+            <option value="user" ${(eu?.role || 'user') === 'user' ? 'selected' : ''}>DA (user)</option>
+            <option value="admin" ${eu?.role === 'admin' ? 'selected' : ''}>DIC (admin)</option>
+            <option value="superadmin" ${eu?.role === 'superadmin' ? 'selected' : ''}>RSM (superadmin)</option>
+          </select></div>
+          <div><label>Password ${eu ? '(leave blank to keep)' : '*'}</label><input id="uPass" type="password" /></div>
+        </div>
+        <button class="btn btn-teal" onclick="createOrUpdateUser()">${eu ? 'Update Record' : 'Save Record'}</button>
       </div>
-      <div class="card"><h3>User Directory</h3><div class="table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Depot</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+      <div class="card"><h3>User List</h3><div class="table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Depot</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
     }
-    async function createUser() {
+    function editUserRecord(k) { state.editingUserKey = k; render(); }
+    async function createOrUpdateUser() {
       const uid = document.getElementById('uId').value.trim();
       const name = document.getElementById('uName').value.trim();
+      const username = document.getElementById('uUsername').value.trim() || uid;
       const pass = document.getElementById('uPass').value;
-      if (!uid || !name || !pass) { toast('Fill ID, Name, and Password', true); return; }
-      const key = sanitizeKey(uid);
+      const ek = state.editingUserKey;
+      if (!uid || !name || (!ek && !pass)) { toast('Fill ID, Name, and Password', true); return; }
+      const key = ek || sanitizeKey(uid);
       const userObj = {
         userId: uid, name, phone: document.getElementById('uPhone').value.trim(),
         depot: document.getElementById('uDepot').value.trim() || 'Kushtia',
-        username: uid, role: document.getElementById('uRole').value,
-        isActive: true, passwordHash: await sha256Hex(pass),
+        username, role: document.getElementById('uRole').value,
+        isActive: ek ? (state.users[ek]?.isActive !== false) : true,
       };
+      if (pass) userObj.passwordHash = await sha256Hex(pass);
       try {
-        await rtdbSet('Users/' + key, userObj);
-        state.users[key] = userObj;
+        if (ek) await rtdbUpdate('Users/' + key, userObj);
+        else await rtdbSet('Users/' + key, userObj);
+        state.users[key] = { ...(state.users[key] || {}), ...userObj };
+        state.editingUserKey = null;
         render();
-        toast('User created');
-      } catch (e) { toast('User creation failed: ' + cleanErr(e), true); }
+        toast(ek ? 'User updated' : 'User created');
+      } catch (e) { toast('User save failed: ' + cleanErr(e), true); }
     }
     async function toggleUserActive(k, active) {
       try {
@@ -1913,18 +2810,233 @@
         toast(active ? 'User activated' : 'User deactivated');
       } catch (e) { toast('Status update failed: ' + cleanErr(e), true); }
     }
+    async function deleteUserRecord(k) {
+      if (!confirm('Permanently delete this user?')) return;
+      try {
+        await rtdbRemove('Users/' + k);
+        delete state.users[k];
+        if (state.editingUserKey === k) state.editingUserKey = null;
+        render();
+        toast('User deleted');
+      } catch (e) { toast('Delete failed: ' + cleanErr(e), true); }
+    }
 
+    const MONTH_BASED_NODES = ['Bills', 'IOU_List', 'TopSheets'];
     function viewSettings() {
-      return `<div class="card">
-        <h3>Export Full Database Backup (JSON)</h3>
-        <p style="font-size:13px;color:#64748B;margin-bottom:10px;">Downloads Delivery Bills, IOUs, Top Sheets, Office Bills, Conveyance Bills, Bank Deposits, and Depot Bills from <strong class="mono">bill-managment-system-9eb4b</strong>.</p>
-        <button class="btn btn-success" onclick="exportAllJson()">Download Backup JSON</button>
+      const ym = state.globalMonth || todayIso().slice(0, 7);
+      const monthCheckHtml = (() => {
+        if (!state.restoreFilesData.length) return '<small style="color:#64748B;">Upload JSON file(s) first to see available months.</small>';
+        const months = {};
+        state.restoreFilesData.forEach(f => {
+          Object.entries(f.monthsFound || {}).forEach(([k, info]) => {
+            if (!months[k]) months[k] = { Bills: false, IOU_List: false, TopSheets: false };
+            if (info.Bills) months[k].Bills = true;
+            if (info.IOU_List) months[k].IOU_List = true;
+            if (info.TopSheets) months[k].TopSheets = true;
+          });
+        });
+        const keys = Object.keys(months).sort();
+        if (!keys.length) return '<small style="color:#64748B;">No month-based nodes found (or full non-Delivery JSON).</small>';
+        return keys.map(k => `<label style="display:flex;align-items:center;gap:6px;margin:3px 0;font-weight:500;">
+          <input type="checkbox" class="rs-month-chk" value="${esc(k)}" checked style="width:auto;" />
+          <span class="mono">${esc(k)}</span>
+          ${months[k].Bills ? '<span class="pill pill-indigo">B</span>' : ''}
+          ${months[k].IOU_List ? '<span class="pill pill-cyan">I</span>' : ''}
+          ${months[k].TopSheets ? '<span class="pill pill-green">T</span>' : ''}
+        </label>`).join('');
+      })();
+
+      return `<div class="two-col">
+        <div class="card">
+          <h3>Month-wise Backup (Delivery &amp; IOU)</h3>
+          <div style="margin-bottom:8px;"><label>Month (leave empty for All Months)</label>
+            <div style="display:flex;gap:6px;">
+              <input id="bkMonth" type="month" value="${esc(ym)}" />
+              <button class="btn btn-outline btn-sm" onclick="document.getElementById('bkMonth').value=''">All</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+            <label style="display:flex;align-items:center;gap:5px;"><input id="bkBills" type="checkbox" checked style="width:auto;" /> Bills</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input id="bkIou" type="checkbox" checked style="width:auto;" /> IOU List</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input id="bkTs" type="checkbox" checked style="width:auto;" /> Top Sheets</label>
+            <label style="display:flex;align-items:center;gap:5px;"><input id="bkUsers" type="checkbox" checked style="width:auto;" /> Users (full)</label>
+          </div>
+          <button class="btn btn-success" onclick="exportDeliveryMonthBackup()">Download Month-wise Backup (.json)</button>
+        </div>
+        <div class="card">
+          <h3>Month-wise Restore (Multi-file JSON)</h3>
+          <input id="rsFiles" type="file" accept=".json" multiple onchange="scanDeliveryRestoreFiles(this.files)" style="margin-bottom:8px;" />
+          <div style="border:1px solid var(--border);border-radius:8px;padding:8px;max-height:140px;overflow-y:auto;margin-bottom:8px;">${monthCheckHtml}</div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+            <label style="display:flex;align-items:center;gap:4px;"><input id="rsBills" type="checkbox" checked style="width:auto;" /> Bills</label>
+            <label style="display:flex;align-items:center;gap:4px;"><input id="rsIou" type="checkbox" checked style="width:auto;" /> IOU</label>
+            <label style="display:flex;align-items:center;gap:4px;"><input id="rsTs" type="checkbox" checked style="width:auto;" /> TopSheets</label>
+            <label style="display:flex;align-items:center;gap:4px;"><input id="rsUsers" type="checkbox" style="width:auto;" /> Users</label>
+            <label style="display:flex;align-items:center;gap:4px;color:#DC2626;"><input id="rsReplace" type="checkbox" style="width:auto;" /> Replace mode</label>
+          </div>
+          <button class="btn btn-warn" onclick="restoreDeliveryMonthData()">Restore Selected Month(s)</button>
+        </div>
+      </div>
+      <div class="card" style="border-color:#FCA5A5;">
+        <h3 style="color:#DC2626;">Delete Month-wise Data (Bills / IOU_List / TopSheets)</h3>
+        <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:8px;">
+          <div><label>Select Month</label><input id="delMonth" type="month" value="${esc(ym)}" style="width:170px;" /></div>
+          <label style="display:flex;align-items:center;gap:4px;"><input id="delBills" type="checkbox" checked style="width:auto;" /> Bills</label>
+          <label style="display:flex;align-items:center;gap:4px;"><input id="delIou" type="checkbox" checked style="width:auto;" /> IOU List</label>
+          <label style="display:flex;align-items:center;gap:4px;"><input id="delTs" type="checkbox" style="width:auto;" /> Top Sheets</label>
+          <button class="btn btn-outline btn-sm" onclick="previewDeleteDeliveryMonth()">Preview</button>
+        </div>
+        <div id="delPreviewOut" style="margin-bottom:8px;"></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <input id="delConfirmText" placeholder="Type DELETE to confirm" style="width:200px;" />
+          <button class="btn btn-danger" onclick="deleteDeliveryMonthData()">Delete Selected Month Data</button>
+        </div>
       </div>
       <div class="card">
-        <h3>Restore Backup (JSON)</h3>
-        <input type="file" accept=".json" onchange="restoreJson(this.files[0])" />
+        <h3>Full Database Backup &amp; Restore (All Suites)</h3>
+        <p style="font-size:13px;color:#64748B;margin-bottom:10px;">Downloads Delivery Bills, IOUs, Top Sheets, Office Bills, Conveyance Bills, Bank Deposits, and Depot Bills from <strong class="mono">bill-managment-system-9eb4b</strong>.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <button class="btn btn-success" onclick="exportAllJson()">Download Full Backup JSON</button>
+          <input type="file" accept=".json" onchange="restoreJson(this.files[0])" style="max-width:280px;" />
+        </div>
       </div>`;
     }
+    async function exportDeliveryMonthBackup() {
+      const m = document.getElementById('bkMonth')?.value || '';
+      const nodes = [];
+      if (document.getElementById('bkBills')?.checked) nodes.push('Bills');
+      if (document.getElementById('bkIou')?.checked) nodes.push('IOU_List');
+      if (document.getElementById('bkTs')?.checked) nodes.push('TopSheets');
+      if (document.getElementById('bkUsers')?.checked) nodes.push('Users');
+      if (!nodes.length) { toast('Select at least one data type', true); return; }
+      const collected = {};
+      try {
+        for (const n of nodes) {
+          if (m && MONTH_BASED_NODES.includes(n)) {
+            const [y, mo] = m.split('-');
+            collected[n] = await rtdbGet(`${n}/${y}/${mo}`, 8000).catch(() => null);
+          } else {
+            collected[n] = await rtdbGet(n, 8000).catch(() => null);
+          }
+        }
+        const meta = { system: 'Bill Management System', depot: 'Kushtia', exportedAt: new Date().toISOString(), exportedBy: state.currentUser.name, nodes, version: '2.0', type: m ? 'month-wise' : 'full' };
+        if (m) { const [y, mo] = m.split('-'); meta.month = m; meta.year = y; meta.monthNum = mo; }
+        const blob = new Blob([JSON.stringify({ _meta: meta, data: collected }, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url;
+        a.download = `bill-mgmt-backup${m ? '-' + m : '-all-months'}-${todayIso()}.json`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast('Month-wise backup downloaded');
+      } catch (e) { toast('Backup failed: ' + cleanErr(e), true); }
+    }
+    async function scanDeliveryRestoreFiles(fileList) {
+      if (!fileList || !fileList.length) { state.restoreFilesData = []; render(); return; }
+      const out = [];
+      for (const file of Array.from(fileList)) {
+        try {
+          const parsed = JSON.parse(await file.text());
+          const dataObj = parsed.data || parsed;
+          const meta = parsed._meta || {};
+          const monthsFound = {};
+          if (meta.type === 'month-wise' && meta.year && meta.monthNum) {
+            const k = `${meta.year}-${meta.monthNum}`;
+            monthsFound[k] = { Bills: dataObj.Bills != null, IOU_List: dataObj.IOU_List != null, TopSheets: dataObj.TopSheets != null };
+          } else {
+            MONTH_BASED_NODES.forEach(node => {
+              Object.keys(dataObj[node] || {}).forEach(yr => {
+                if (!/^\d{2,4}$/.test(yr)) return;
+                const ny = yr.length === 2 ? '20' + yr : yr;
+                Object.keys(dataObj[node][yr] || {}).forEach(mo => {
+                  if (!/^\d{1,2}$/.test(mo)) return;
+                  const k = `${ny}-${mo.padStart(2, '0')}`;
+                  if (!monthsFound[k]) monthsFound[k] = { Bills: false, IOU_List: false, TopSheets: false };
+                  monthsFound[k][node] = true;
+                });
+              });
+            });
+          }
+          out.push({ fileName: file.name, dataObj, meta, monthsFound });
+        } catch {}
+      }
+      state.restoreFilesData = out;
+      render();
+    }
+    async function restoreDeliveryMonthData() {
+      if (!state.restoreFilesData.length) { toast('Select backup JSON file(s) first', true); return; }
+      const selectedMonths = Array.from(document.querySelectorAll('.rs-month-chk:checked')).map(c => c.value);
+      const replaceMode = Boolean(document.getElementById('rsReplace')?.checked);
+      const nodes = [];
+      if (document.getElementById('rsBills')?.checked) nodes.push('Bills');
+      if (document.getElementById('rsIou')?.checked) nodes.push('IOU_List');
+      if (document.getElementById('rsTs')?.checked) nodes.push('TopSheets');
+      if (document.getElementById('rsUsers')?.checked) nodes.push('Users');
+      if (!nodes.length) { toast('Select data types to restore', true); return; }
+      if (!confirm(`Restore ${selectedMonths.length} month(s) (${replaceMode ? 'Replace' : 'Merge'})?`)) return;
+      try {
+        for (const mk of selectedMonths) {
+          const [yr, mo] = mk.split('-');
+          const fileObj = state.restoreFilesData.find(f => f.monthsFound[mk]);
+          if (!fileObj) continue;
+          const isSingle = fileObj.meta.type === 'month-wise' && fileObj.meta.year && fileObj.meta.monthNum;
+          for (const n of MONTH_BASED_NODES) {
+            if (!nodes.includes(n)) continue;
+            const nodeData = isSingle ? fileObj.dataObj[n] : (fileObj.dataObj[n]?.[yr]?.[mo] || fileObj.dataObj[n]?.[yr]?.[String(parseInt(mo, 10))]);
+            if (nodeData == null) { if (replaceMode) await rtdbSet(`${n}/${yr}/${mo}`, null); continue; }
+            if (replaceMode) await rtdbSet(`${n}/${yr}/${mo}`, nodeData);
+            else await rtdbUpdate(`${n}/${yr}/${mo}`, nodeData);
+          }
+        }
+        if (nodes.includes('Users')) {
+          const fu = state.restoreFilesData.find(f => f.dataObj.Users);
+          if (fu) {
+            if (replaceMode) await rtdbSet('Users', fu.dataObj.Users);
+            else await rtdbUpdate('Users', fu.dataObj.Users);
+          }
+        }
+        await preloadViaRest();
+        toast('Restore completed');
+      } catch (e) { toast('Restore error: ' + cleanErr(e), true); }
+    }
+    async function previewDeleteDeliveryMonth() {
+      const m = document.getElementById('delMonth')?.value || '';
+      const out = document.getElementById('delPreviewOut');
+      if (!m || !out) return;
+      const [y, mo] = m.split('-');
+      const nodes = [];
+      if (document.getElementById('delBills')?.checked) nodes.push('Bills');
+      if (document.getElementById('delIou')?.checked) nodes.push('IOU_List');
+      if (document.getElementById('delTs')?.checked) nodes.push('TopSheets');
+      const rows = [];
+      for (const n of nodes) {
+        const v = await rtdbGet(`${n}/${y}/${mo}`, 6000).catch(() => null);
+        let cnt = 0;
+        if (v && typeof v === 'object') {
+          if (n === 'TopSheets') cnt = Object.keys(v).length;
+          else Object.values(v).forEach(sub => { if (sub && typeof sub === 'object') cnt += Object.keys(sub).length; });
+        }
+        rows.push(`<code>${esc(n)}/${esc(y)}/${esc(mo)}</code>: <strong>${cnt}</strong> record(s)`);
+      }
+      out.innerHTML = `<div style="background:#FEF2F2;border:1px solid #FECACA;padding:8px;border-radius:8px;font-size:12.5px;">${rows.join(' &nbsp;|&nbsp; ')}</div>`;
+    }
+    async function deleteDeliveryMonthData() {
+      const m = document.getElementById('delMonth')?.value || '';
+      const conf = document.getElementById('delConfirmText')?.value.trim();
+      if (!m) { toast('Select a month', true); return; }
+      if (conf !== 'DELETE') { toast('Type DELETE to confirm', true); return; }
+      const [y, mo] = m.split('-');
+      const nodes = [];
+      if (document.getElementById('delBills')?.checked) nodes.push('Bills');
+      if (document.getElementById('delIou')?.checked) nodes.push('IOU_List');
+      if (document.getElementById('delTs')?.checked) nodes.push('TopSheets');
+      if (!nodes.length || !confirm(`Permanently delete ${nodes.join(', ')} for ${m}?`)) return;
+      try {
+        for (const n of nodes) await rtdbRemove(`${n}/${y}/${mo}`);
+        await preloadViaRest();
+        toast(`Deleted ${m} data`);
+      } catch (e) { toast('Delete failed: ' + cleanErr(e), true); }
+    }
+
     const BACKUP_NODES = [
       'Bills','IOU_List','TopSheets',
       'lunchBills','cleanBills','dinnerBills','hsabBills',
@@ -2318,7 +3430,7 @@
 
       requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(triggerPrint, 60)));
     }
-    function buildDeliveryPrintHtml(b) {
+    function buildDeliveryPrintHtml(b, isBatch = false) {
       const exps = normalizeExpenses(b.expenses);
       let tAmt = 0, tDa = 0, tTot = 0, tDed = 0, tNet = 0;
       const rows = exps.map(e => {
@@ -2330,15 +3442,15 @@
         tAmt += amt; tDa += da; tTot += total; tDed += ded; tNet += net;
         const tDisp = ded > 0 ? `<span class="cut-text">${fmtBillNum(total)}</span>` : fmtBillNum(total);
         return `<tr>
-          <td style="padding:2px 4px;text-align:left">${esc(fmtDateDMY(e.date))}</td>
-          <td style="padding:2px 4px;text-align:left">${esc(e.from || '')}</td>
-          <td style="padding:2px 4px;text-align:left">${esc(e.to || '')}</td>
-          <td style="padding:2px 4px;text-align:left">${esc(e.mode || '')}</td>
-          <td style="padding:2px 4px;text-align:right">${fmtBillNum(amt)}</td>
-          <td style="padding:2px 4px;text-align:right">${fmtBillNum(da)}</td>
-          <td style="padding:2px 4px;text-align:right">${tDisp}</td>
-          <td style="padding:2px 4px;text-align:right;color:red">${ded > 0 ? fmtBillNum(ded) : ''}</td>
-          <td style="padding:2px 4px;text-align:right;font-weight:bold">${fmtBillNum(net)}</td>
+          <td style="padding:2px;text-align:left">${esc(fmtDateDMY(e.date))}</td>
+          <td style="padding:2px;text-align:left">${esc(e.from || '')}</td>
+          <td style="padding:2px;text-align:left">${esc(e.to || '')}</td>
+          <td style="padding:2px;text-align:left">${esc(e.mode || '')}</td>
+          <td style="padding:2px;text-align:right">${fmtBillNum(amt)}</td>
+          <td style="padding:2px;text-align:right">${fmtBillNum(da)}</td>
+          <td style="padding:2px;text-align:right">${tDisp}</td>
+          <td style="padding:2px;text-align:right;color:red">${ded > 0 ? fmtBillNum(ded) : ''}</td>
+          <td style="padding:2px;text-align:right;font-weight:bold">${fmtBillNum(net)}</td>
         </tr>`;
       }).join('');
       const invVal = Number(b.invoiceVal || 0);
@@ -2347,6 +3459,7 @@
       const grandNet = exps.length ? tNet : Number(b.totalAmount || 0);
       const costPct = invVal > 0 ? ((grandNet / invVal) * 100).toFixed(2) + '%' : '0%';
       const recheckSign = b.recheckedBy || b.approvedBy || '';
+      const salesLabel = isBatch ? 'Invoice Value:' : 'TP Sales:';
       return `
         <div class="hdr">
           <h2>MONICO PHARMA LTD</h2>
@@ -2369,7 +3482,7 @@
           <tr><td colspan="3" style="padding:3px"><strong>MPO:</strong> ${esc(b.mpo || '')}</td></tr>
           <tr>
             <td style="padding:3px"><strong>Summary:</strong> ${esc(b.summaryNo || '')}</td>
-            <td style="text-align:center;padding:3px"><strong>TP Sales:</strong> ${fmtBillNum(invVal)}</td>
+            <td style="text-align:center;padding:3px"><strong>${salesLabel}</strong> ${fmtBillNum(invVal)}</td>
             <td style="text-align:right;padding:3px"><strong>Bundle Qty:</strong> ${fmtBillNum(b.bundleQty || 0)}</td>
           </tr>
           <tr>
@@ -2381,35 +3494,35 @@
         <table style="margin-bottom:10px">
           <thead>
             <tr style="background:#f0f0f0">
-              <th style="padding:2px 4px;text-align:left">Date</th>
-              <th style="padding:2px 4px;text-align:left">From</th>
-              <th style="padding:2px 4px;text-align:left">To</th>
-              <th style="padding:2px 4px;text-align:left">Mode</th>
-              <th style="padding:2px 4px;text-align:right">Amount</th>
-              <th style="padding:2px 4px;text-align:right">DA</th>
-              <th style="padding:2px 4px;text-align:right">Total</th>
-              <th style="padding:2px 4px;text-align:right">Deduction</th>
-              <th style="padding:2px 4px;text-align:right">Net</th>
+              <th style="padding:2px;text-align:left">Date</th>
+              <th style="padding:2px;text-align:left">From</th>
+              <th style="padding:2px;text-align:left">To</th>
+              <th style="padding:2px;text-align:left">Mode</th>
+              <th style="padding:2px;text-align:right">Amount</th>
+              <th style="padding:2px;text-align:right">DA</th>
+              <th style="padding:2px;text-align:right">Total</th>
+              <th style="padding:2px;text-align:right">Deduction</th>
+              <th style="padding:2px;text-align:right">Net</th>
             </tr>
           </thead>
           <tbody>${rows}</tbody>
           <tfoot>
             <tr style="font-weight:bold">
-              <td colspan="4" style="text-align:left;padding:2px 4px">Grand Total</td>
-              <td style="text-align:right;padding:2px 4px">${fmtBillNum(tAmt)}</td>
-              <td style="text-align:right;padding:2px 4px">${fmtBillNum(tDa)}</td>
-              <td style="text-align:right;padding:2px 4px">${fmtBillNum(tTot)}</td>
-              <td style="text-align:right;padding:2px 4px">${fmtBillNum(tDed)}</td>
-              <td style="text-align:right;padding:2px 4px">${fmtBillNum(grandNet)}</td>
+              <td colspan="4" style="text-align:left;padding:2px">Grand Total</td>
+              <td style="text-align:right;padding:2px">${fmtBillNum(tAmt)}</td>
+              <td style="text-align:right;padding:2px">${fmtBillNum(tDa)}</td>
+              <td style="text-align:right;padding:2px">${fmtBillNum(tTot)}</td>
+              <td style="text-align:right;padding:2px">${fmtBillNum(tDed)}</td>
+              <td style="text-align:right;padding:2px">${fmtBillNum(grandNet)}</td>
             </tr>
           </tfoot>
         </table>
-        <div style="margin-top:5px;border:1px solid #000;padding:4px 6px;margin-bottom:20px">
-          <div style="display:flex;justify-content:space-between;gap:12px">
-            <div style="width:65%"><strong>In Words:</strong> ${esc(takaWords(grandNet))}</div>
-            <div style="width:32%;text-align:right"><strong>Cost (%):</strong> ${esc(costPct)}</div>
+        <div style="margin-top:5px;border:1px solid #000;padding:3px;margin-bottom:20px">
+          <div style="display:flex;justify-content:space-between">
+            <div style="width:60%"><strong>In Words:</strong> ${esc(takaWords(grandNet))}</div>
+            <div style="width:35%;text-align:right"><strong>Cost (%):</strong> ${esc(costPct)}</div>
           </div>
-          <div style="margin-top:5px;border-top:1px dashed #ccc;padding-top:3px"><strong>Remarks:</strong> ${esc(b.remarks || '')}</div>
+          <div style="margin-top:5px;border-top:1px dashed #ccc;padding-top:2px"><strong>Remarks:</strong> ${esc(b.remarks || '')}</div>
         </div>
         <table style="margin-top:20px">
           <tr class="sign-row">
@@ -2428,16 +3541,21 @@
     }
     function printDelivery(id) {
       const b = state.bills.find(x => x.id === id); if (!b) return;
-      openPrintDoc('DeliveryBill', buildDeliveryPrintHtml(b), false);
+      openPrintDoc('DeliveryBill', buildDeliveryPrintHtml(b, false), false);
     }
     function printBatchDelivery() {
-      const list = state.bills
-        .filter(b => b.status === 'green' && inMonth(b.submitDate || b.depDate, state.globalMonth))
-        .sort((a, b) => String(a.submitDate || a.depDate || '').localeCompare(String(b.submitDate || b.depDate || '')))
-        .slice(0, 10);
-      if (!list.length) { toast('No approved bills to print', true); return; }
-      const html = list.map(b => `<div class="print-page">${buildDeliveryPrintHtml(b)}</div>`).join('');
+      const all = getFilteredApprovedBills();
+      if (!all.length) { toast('No approved bills found to print', true); return; }
+      if (state.approvedPrintIndex >= all.length) {
+        toast('All approved bills have been printed', true);
+        render();
+        return;
+      }
+      const batch = all.slice(state.approvedPrintIndex, state.approvedPrintIndex + 10);
+      state.approvedPrintIndex += 10;
+      const html = batch.map(b => `<div class="print-page" style="padding:20px;">${buildDeliveryPrintHtml(b, true)}</div>`).join('');
       openPrintDoc('BatchBills', html, false);
+      render();
     }
     function printBillSummary(daName) {
       const rows = getSummaryRowsForDa(daName);
@@ -2446,15 +3564,15 @@
       const tbody = rows.map(r => {
         tS += r.sales; tTk += r.taka; tDA += r.da; tN += r.net;
         return `<tr>
-          <td style="padding:2px 4px;text-align:center">${r.sl}</td>
-          <td style="padding:2px 4px;text-align:left">${esc(r.date)}</td>
-          <td style="padding:2px 4px;text-align:left">${esc(r.territory)}</td>
-          <td style="padding:2px 4px;text-align:left">${esc(r.type)}</td>
-          <td style="padding:2px 4px;text-align:right">${r.sales.toFixed(2)}</td>
-          <td style="padding:2px 4px;text-align:right">${r.taka.toFixed(2)}</td>
-          <td style="padding:2px 4px;text-align:right">${r.da.toFixed(2)}</td>
-          <td style="padding:2px 4px;text-align:right">${r.net.toFixed(2)}</td>
-          <td style="padding:2px 4px;text-align:right">${r.cost.toFixed(2)}%</td>
+          <td style="padding:2px;text-align:center">${r.sl}</td>
+          <td style="padding:2px;text-align:left">${esc(r.date)}</td>
+          <td style="padding:2px;text-align:left">${esc(r.territory)}</td>
+          <td style="padding:2px;text-align:left">${esc(r.type)}</td>
+          <td style="padding:2px;text-align:right">${r.sales.toFixed(2)}</td>
+          <td style="padding:2px;text-align:right">${r.taka.toFixed(2)}</td>
+          <td style="padding:2px;text-align:right">${r.da.toFixed(2)}</td>
+          <td style="padding:2px;text-align:right">${r.net.toFixed(2)}</td>
+          <td style="padding:2px;text-align:right">${r.cost.toFixed(2)}%</td>
         </tr>`;
       }).join('');
       const tcp = tS > 0 ? ((tN / tS) * 100).toFixed(2) + '%' : '0.00%';
@@ -2469,35 +3587,35 @@
           <div>Designation: Delivery Assistant</div>
           <div>Month: ${esc(monthLabel(state.globalMonth))}</div>
         </div>
-        <table style="margin-bottom:10px">
+        <table style="margin-bottom:10px;font-size:13px">
           <thead>
             <tr style="background:#f0f0f0">
-              <th style="padding:2px 4px;text-align:center">Sl</th>
-              <th style="padding:2px 4px;text-align:left">Date</th>
-              <th style="padding:2px 4px;text-align:left">Territory</th>
-              <th style="padding:2px 4px;text-align:left">Type</th>
-              <th style="padding:2px 4px;text-align:right">TP Sales</th>
-              <th style="padding:2px 4px;text-align:right">Taka</th>
-              <th style="padding:2px 4px;text-align:right">DA</th>
-              <th style="padding:2px 4px;text-align:right">Net Amount</th>
-              <th style="padding:2px 4px;text-align:right">Cost %</th>
+              <th style="padding:2px;text-align:center">Sl</th>
+              <th style="padding:2px;text-align:left">Date</th>
+              <th style="padding:2px;text-align:left">Territory</th>
+              <th style="padding:2px;text-align:left">Type</th>
+              <th style="padding:2px;text-align:right">TP Sales</th>
+              <th style="padding:2px;text-align:right">Taka</th>
+              <th style="padding:2px;text-align:right">DA</th>
+              <th style="padding:2px;text-align:right">Net Amount</th>
+              <th style="padding:2px;text-align:right">Cost %</th>
             </tr>
           </thead>
           <tbody>${tbody}</tbody>
           <tfoot>
             <tr style="font-weight:bold;background:#e9ecef">
-              <td colspan="4" style="text-align:right;padding:2px 4px">Grand Total</td>
-              <td style="text-align:right;padding:2px 4px">${tS.toFixed(2)}</td>
-              <td style="text-align:right;padding:2px 4px">${tTk.toFixed(2)}</td>
-              <td style="text-align:right;padding:2px 4px">${tDA.toFixed(2)}</td>
-              <td style="text-align:right;padding:2px 4px">${tN.toFixed(2)}</td>
-              <td style="text-align:right;padding:2px 4px">${tcp}</td>
+              <td colspan="4" style="text-align:right;padding:2px">Grand Total</td>
+              <td style="text-align:right;padding:2px">${tS.toFixed(2)}</td>
+              <td style="text-align:right;padding:2px">${tTk.toFixed(2)}</td>
+              <td style="text-align:right;padding:2px">${tDA.toFixed(2)}</td>
+              <td style="text-align:right;padding:2px">${tN.toFixed(2)}</td>
+              <td style="text-align:right;padding:2px">${tcp}</td>
             </tr>
           </tfoot>
         </table>
         <div style="display:flex;justify-content:space-between;margin-top:10px;font-weight:bold;border:1px solid #000;padding:5px">
           <div style="width:70%">In Words: ${esc(takaWords(tN))}</div>
-          <div style="width:28%;text-align:right">Cost %: ${tcp}</div>
+          <div style="width:28%">Cost %: ${tcp}</div>
         </div>
         <table style="margin-top:40px">
           <tr class="sign-row-lg">
@@ -2509,8 +3627,14 @@
         </table>`, false);
     }
     function printIouRegister() {
-      const list = state.ious.filter(i => inMonth(i.date, state.globalMonth));
+      const list = getFilteredIous();
       if (!list.length) { toast('No IOU records to print', true); return; }
+      const periodText = (state.iouFilterStart || state.iouFilterEnd)
+        ? `${fmtDateDMY(state.iouFilterStart)} to ${fmtDateDMY(state.iouFilterEnd)}`
+        : monthLabel(state.globalMonth);
+      const filterText = state.iouFilterDa
+        ? (state.users[state.iouFilterDa]?.name || state.iouFilterDa)
+        : 'All DA';
       let tS = 0, tR = 0, tSo = 0, tQ = 0, tB = 0, tT = 0;
       const tbody = list.map((item, i) => {
         const sales = Number(item.sales || 0);
@@ -2518,25 +3642,25 @@
         const sold = item.soldVal != null && item.soldVal !== '' ? Number(item.soldVal) : (sales - ret);
         const qty = Number(item.qty || 0);
         const bqty = Number(item.bundleQty || 0);
-        const taka = Number(item.taka || 0) + Number(item.extraPayable || 0);
+        const taka = Number(item.taka || 0);
         const pct = item.percent != null && item.percent !== '' ? String(item.percent) : (sold > 0 ? ((taka / sold) * 100).toFixed(2) : '0');
         tS += sales; tR += ret; tSo += sold; tQ += qty; tB += bqty; tT += taka;
         return `<tr>
-          <td style="text-align:center">${i + 1}</td>
-          <td>${esc(fmtDateDMY(item.date))}</td>
-          <td>${esc(item.daName || '')}</td>
-          <td style="text-align:center">${esc(item.type || 'Delivery')}</td>
-          <td>${esc(item.territory || '')}</td>
-          <td>${esc(item.mpo || '')}</td>
-          <td style="text-align:center">${esc(item.summary || '')}</td>
-          <td style="text-align:right">${sales.toFixed(2)}</td>
-          <td style="text-align:right">${ret.toFixed(2)}</td>
-          <td style="text-align:right">${sold.toFixed(2)}</td>
-          <td style="text-align:center">${qty}</td>
-          <td style="text-align:center">${bqty}</td>
-          <td style="text-align:right">${taka.toFixed(2)}</td>
-          <td style="text-align:right">${esc(pct)}%</td>
-          <td>${esc(item.remarks || '')}</td>
+          <td style="padding:3px;text-align:center">${i + 1}</td>
+          <td style="padding:3px;text-align:left">${esc(fmtDateDMY(item.date))}</td>
+          <td style="padding:3px;text-align:left">${esc(item.daName || '')}</td>
+          <td style="padding:3px;text-align:center">${esc(item.type || 'Delivery')}</td>
+          <td style="padding:3px;text-align:left">${esc(item.territory || '')}</td>
+          <td style="padding:3px;text-align:left">${esc(item.mpo || '')}</td>
+          <td style="padding:3px;text-align:center">${esc(item.summary || '')}</td>
+          <td style="padding:3px;text-align:right">${sales.toFixed(2)}</td>
+          <td style="padding:3px;text-align:right">${ret.toFixed(2)}</td>
+          <td style="padding:3px;text-align:right">${sold.toFixed(2)}</td>
+          <td style="padding:3px;text-align:center">${qty}</td>
+          <td style="padding:3px;text-align:center">${bqty}</td>
+          <td style="padding:3px;text-align:right">${taka.toFixed(2)}</td>
+          <td style="padding:3px;text-align:right">${esc(pct)}%</td>
+          <td style="padding:3px;text-align:left">${esc(item.remarks || '')}</td>
         </tr>`;
       }).join('');
       const totPct = tSo > 0 ? ((tT / tSo) * 100).toFixed(2) + '%' : '';
@@ -2548,60 +3672,65 @@
           <h6>${ADDRESS}</h6>
         </div>
         <div style="display:flex;justify-content:space-between;margin-bottom:10px;font-weight:bold">
-          <div>Period: ${esc(monthLabel(state.globalMonth))}</div>
-          <div>Filter: All DA</div>
+          <div>Period: ${esc(periodText)}</div>
+          <div>Filter: ${esc(filterText)}</div>
         </div>
         <table class="iou-table">
           <thead>
             <tr style="background:#e0e0e0">
-              <th style="text-align:center;width:4%">#</th>
-              <th style="width:9%">Date</th>
-              <th style="width:10%">DA</th>
-              <th style="text-align:center;width:6%">Type</th>
-              <th style="width:10%">Territory</th>
-              <th style="width:6%">MPO</th>
-              <th style="text-align:center;width:5%">Sum</th>
-              <th style="text-align:right;width:7%">TP Sales</th>
-              <th style="text-align:right;width:5%">Ret</th>
-              <th style="text-align:right;width:7%">Sold</th>
-              <th style="text-align:center;width:5%">Inv.Qty</th>
-              <th style="text-align:center;width:5%">Bund.Qty</th>
-              <th style="text-align:right;width:5%">Taka</th>
-              <th style="text-align:right;width:4%">%</th>
-              <th style="width:12%">Remarks</th>
+              <th style="padding:3px;text-align:center;width:4%">#</th>
+              <th style="padding:3px;text-align:left;width:9%">Date</th>
+              <th style="padding:3px;text-align:left;width:10%">DA</th>
+              <th style="padding:3px;text-align:center;width:6%">Type</th>
+              <th style="padding:3px;text-align:left;width:10%">Territory</th>
+              <th style="padding:3px;text-align:left;width:6%">MPO</th>
+              <th style="padding:3px;text-align:center;width:5%">Sum</th>
+              <th style="padding:3px;text-align:right;width:7%">TP Sales</th>
+              <th style="padding:3px;text-align:right;width:5%">Ret</th>
+              <th style="padding:3px;text-align:right;width:7%">Sold</th>
+              <th style="padding:3px;text-align:center;width:5%">Inv.Qty</th>
+              <th style="padding:3px;text-align:center;width:5%">Bund.Qty</th>
+              <th style="padding:3px;text-align:right;width:5%">Taka</th>
+              <th style="padding:3px;text-align:right;width:4%">%</th>
+              <th style="padding:3px;text-align:left;width:12%">Remarks</th>
             </tr>
           </thead>
           <tbody>${tbody}</tbody>
           <tfoot>
             <tr style="font-weight:bold;background:#e9ecef">
-              <td colspan="7" style="text-align:right">Total:</td>
-              <td style="text-align:right">${tS.toFixed(2)}</td>
-              <td style="text-align:right">${tR.toFixed(2)}</td>
-              <td style="text-align:right">${tSo.toFixed(2)}</td>
-              <td style="text-align:center">${tQ}</td>
-              <td style="text-align:center">${tB}</td>
-              <td style="text-align:right">${tT.toFixed(2)}</td>
-              <td style="text-align:right">${totPct}</td>
+              <td colspan="7" style="text-align:right;padding:3px">Total:</td>
+              <td style="text-align:right;padding:3px">${tS.toFixed(2)}</td>
+              <td style="text-align:right;padding:3px">${tR.toFixed(2)}</td>
+              <td style="text-align:right;padding:3px">${tSo.toFixed(2)}</td>
+              <td style="text-align:center;padding:3px">${tQ}</td>
+              <td style="text-align:center;padding:3px">${tB}</td>
+              <td style="text-align:right;padding:3px">${tT.toFixed(2)}</td>
+              <td style="text-align:right;padding:3px">${totPct}</td>
               <td></td>
             </tr>
           </tfoot>
         </table>
         <table style="margin-top:30px">
-          <tr class="sign-row">
-            <td style="width:50%">Prepared By</td>
-            <td style="width:50%">Checked By DIC</td>
+          <tr style="height:120px;vertical-align:bottom">
+            <td style="width:50%;text-align:center;border-top:1px solid #000">Prepared By</td>
+            <td style="width:50%;text-align:center;border-top:1px solid #000">Checked By DIC</td>
           </tr>
         </table>`, true);
     }
     function printTopSheet(reportId) {
       const r = state.topSheets.find(x => x.reportId === reportId); if (!r) return;
-      const rows = Object.entries(r.details || {}).sort().map(([da, amt], i) => `<tr>
-        <td style="text-align:center;padding:4px">${i + 1}</td>
-        <td style="padding:4px">${esc(r.monthLabel || r.month || '')}</td>
-        <td style="padding:4px">${esc(da)}</td>
-        <td style="text-align:right;padding:4px">${Number(amt || 0).toFixed(2)}</td>
-      </tr>`).join('');
-      const genDate = r.generatedAt ? fmtDateDMY(new Date(r.generatedAt).toISOString().slice(0, 10)) : fmtDateDMY(todayIso());
+      let grandTotal = 0;
+      const rows = Object.entries(r.details || {}).sort().map(([da, amt], i) => {
+        const val = Number(amt || 0);
+        grandTotal += val;
+        return `<tr>
+          <td style="text-align:center;padding:4px">${i + 1}</td>
+          <td style="padding:4px">${esc(r.monthLabel || r.month || '')}</td>
+          <td style="padding:4px">${esc(da)}</td>
+          <td style="text-align:right;padding:4px">${val.toFixed(2)}</td>
+        </tr>`;
+      }).join('');
+      const genDate = r.generatedAt ? new Date(r.generatedAt).toLocaleDateString() : new Date().toLocaleDateString();
       openPrintDoc(r.reportId, `
         <div class="hdr">
           <h2>MONICO PHARMA LTD</h2>
@@ -2613,7 +3742,7 @@
           <div>Month: ${esc(r.monthLabel || r.month || '')}</div>
           <div>Date: ${esc(genDate)}</div>
         </div>
-        <table style="margin-bottom:10px">
+        <table style="margin-bottom:10px;font-size:13px">
           <thead>
             <tr style="background:#f0f0f0">
               <th style="padding:4px;text-align:center;width:5%">Sl</th>
@@ -2626,7 +3755,7 @@
           <tfoot style="font-weight:bold;background:#e9ecef">
             <tr>
               <td colspan="3" style="text-align:right;padding:4px">TOTAL:</td>
-              <td style="text-align:right;padding:4px">${Number(r.grandTotal || 0).toFixed(2)}</td>
+              <td style="text-align:right;padding:4px">${grandTotal.toFixed(2)}</td>
             </tr>
           </tfoot>
         </table>
