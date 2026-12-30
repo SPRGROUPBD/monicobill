@@ -484,6 +484,7 @@
           <button id="suiteConvBtn" onclick="switchSuite('conveyance')">Conveyance Bill</button>
           <button id="suiteBankBtn" onclick="switchSuite('bank')">Bank Deposit</button>
           <button id="suiteDepotBtn" onclick="switchSuite('depot')">Depot Bill</button>
+          <button id="suiteSettingBtn" onclick="switchSuite('setting')">Setting</button>
         </div>
       </div>
       <div class="topbar-right">
@@ -1920,6 +1921,12 @@
           ['depot_uploads', 'File Upload'],
         ];
       }
+      if (state.suite === 'setting') {
+        return [
+          ['depot_setting', 'Setting'],
+          ['settings', 'Backup'],
+        ];
+      }
       if (role === 'user') {
         return [
           ['delivery_dashboard', 'Dashboard'],
@@ -1934,8 +1941,6 @@
           ['delivery_approved', 'Approved History'],
           ['delivery_summary', 'Bill Summary'],
           ['delivery_topsheet', 'Top Sheet'],
-          ['depot_setting', 'Setting'],
-          ['settings', 'Backup'],
         ];
       }
       return [
@@ -1947,8 +1952,6 @@
         ['delivery_summary', 'Bill Summary'],
         ['delivery_topsheet', 'Top Sheet'],
         ['users', 'Users'],
-        ['depot_setting', 'Setting'],
-        ['settings', 'Backup'],
       ];
     }
     function switchSuite(s) {
@@ -1958,12 +1961,14 @@
       document.getElementById('suiteConvBtn').classList.toggle('active', s === 'conveyance');
       document.getElementById('suiteBankBtn').classList.toggle('active', s === 'bank');
       document.getElementById('suiteDepotBtn').classList.toggle('active', s === 'depot');
+      document.getElementById('suiteSettingBtn')?.classList.toggle('active', s === 'setting');
       const defaults = {
         delivery: 'delivery_dashboard',
         office: 'office_dashboard',
         conveyance: 'conv_entry',
         bank: 'bank_dashboard',
         depot: 'depot_dashboard',
+        setting: 'depot_setting',
       };
       state.tab = defaults[s] || 'delivery_dashboard';
       render();
