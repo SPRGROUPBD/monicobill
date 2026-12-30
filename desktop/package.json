@@ -1,0 +1,49 @@
+{
+  "name": "monico-bill-manager-desktop",
+  "version": "2.0.0",
+  "description": "Monico Pharma Ltd (Kushtia Depot) — Unified Delivery, IOU & Office Bills Desktop Application",
+  "main": "main.js",
+  "author": "Monico Pharma Ltd — Kushtia Depot",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis portable --x64",
+    "build:dir": "electron-builder --dir"
+  },
+  "build": {
+    "appId": "com.monicopharma.billmanager",
+    "productName": "Monico Bill Manager",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Monico Bill Manager"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  }
+}

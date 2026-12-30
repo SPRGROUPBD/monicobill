@@ -1,0 +1,64 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "Users": {
+      ".read": "auth != null",
+      "$userKey": {
+        ".write": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin' || (!data.exists() && !root.child('Users').exists()) || auth.uid == $userKey)",
+        ".validate": "newData.hasChildren(['name', 'role']) && (newData.child('role').val() == 'user' || newData.child('role').val() == 'admin' || newData.child('role').val() == 'superadmin')"
+      }
+    },
+
+    "OnlineUsers": {
+      ".read": "auth != null",
+      "$userKey": {
+        ".write": "auth != null"
+      }
+    },
+
+    "Bills": {
+      ".read": "auth != null",
+      "$year": {
+        "$month": {
+          "$daKey": {
+            "$billId": {
+              ".write": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin' || (newData.exists() && newData.child('status').val() != 'green'))"
+            }
+          }
+        }
+      }
+    },
+
+    "IOU_List": {
+      ".read": "auth != null",
+      ".write": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin')"
+    },
+
+    "TopSheets": {
+      ".read": "auth != null",
+      ".write": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin')"
+    },
+
+    "lunchBills": {
+      ".read": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin')",
+      ".write": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin')"
+    },
+
+    "cleanBills": {
+      ".read": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin')",
+      ".write": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin')"
+    },
+
+    "dinnerBills": {
+      ".read": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin')",
+      ".write": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin')"
+    },
+
+    "hsabBills": {
+      ".read": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin')",
+      ".write": "auth != null && (root.child('Users').child(auth.uid).child('role').val() == 'admin' || root.child('Users').child(auth.uid).child('role').val() == 'superadmin')"
+    }
+  }
+}

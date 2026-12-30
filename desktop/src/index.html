@@ -1,0 +1,1498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://www.gstatic.com https://*.firebaseio.com https://*.firebasedatabase.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://date.nager.at https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://fonts.googleapis.com https://fonts.gstatic.com data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; img-src 'self' https: http: data: blob:;" />
+  <title>Monico Bill Manager — Kushtia Depot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --navy-deep: #0B2545;
+      --navy: #134074;
+      --teal: #0D9488;
+      --teal-soft: #CCFBF1;
+      --emerald: #059669;
+      --emerald-soft: #D1FAE5;
+      --amber: #D97706;
+      --amber-soft: #FEF3C7;
+      --crimson: #DC2626;
+      --crimson-soft: #FEE2E2;
+      --indigo: #4F46E5;
+      --indigo-soft: #E0E7FF;
+      --cyan: #0891B2;
+      --cyan-soft: #CFFAFE;
+      --bg: #F1F5F9;
+      --surface: #FFFFFF;
+      --text: #0F172A;
+      --muted: #64748B;
+      --border: #CBD5E1;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    h1, h2, h3, h4 { font-family: 'Outfit', system-ui, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    .hidden { display: none !important; }
+
+    /* Auth screen */
+    .auth-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #0B2545 0%, #134074 55%, #0D9488 100%);
+      padding: 20px;
+    }
+    .auth-card {
+      width: 100%;
+      max-width: 440px;
+      background: #fff;
+      border-radius: 20px;
+      padding: 28px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    }
+    .brand-mark {
+      width: 52px; height: 52px; border-radius: 14px;
+      background: linear-gradient(135deg, var(--navy), var(--teal));
+      display: inline-flex; align-items: center; justify-content: center;
+      color: #fff; font-weight: 700; font-size: 20px; margin-bottom: 12px;
+    }
+    .tabs-inline {
+      display: flex; gap: 6px; background: var(--bg); padding: 4px; border-radius: 10px; margin: 14px 0;
+    }
+    .tabs-inline button {
+      flex: 1; border: none; background: transparent; padding: 8px; border-radius: 8px;
+      font-weight: 600; cursor: pointer; color: var(--muted);
+    }
+    .tabs-inline button.active { background: #fff; color: var(--navy-deep); box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+
+    /* App shell */
+    .topbar {
+      background: var(--navy-deep);
+      color: #fff;
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky; top: 0; z-index: 40;
+      box-shadow: 0 3px 12px rgba(0,0,0,.18);
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .suite-switch {
+      display: flex; gap: 4px; background: rgba(255,255,255,.12); padding: 3px; border-radius: 10px;
+    }
+    .suite-switch button {
+      border: none; background: transparent; color: rgba(255,255,255,.78);
+      padding: 7px 14px; border-radius: 8px; font-weight: 600; cursor: pointer;
+    }
+    .suite-switch button.active { background: var(--teal); color: #fff; }
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+    .sync-pill {
+      padding: 5px 10px; border-radius: 99px; font-size: 12px; font-weight: 700; cursor: pointer;
+      background: var(--emerald-soft); color: var(--emerald);
+    }
+    .sync-pill.offline { background: var(--amber-soft); color: var(--amber); }
+
+    .layout { display: flex; min-height: calc(100vh - 60px); }
+    .sidebar {
+      width: 225px; background: #fff; border-right: 1px solid var(--border);
+      padding: 12px 10px; display: flex; flex-direction: column; gap: 4px; flex-shrink: 0;
+    }
+    .nav-btn {
+      width: 100%; text-align: left; border: none; background: transparent;
+      padding: 10px 12px; border-radius: 10px; font-weight: 600; font-size: 14px;
+      color: #334155; cursor: pointer; display: flex; align-items: center; gap: 8px;
+    }
+    .nav-btn:hover { background: var(--bg); }
+    .nav-btn.active { background: var(--navy-deep); color: #fff; }
+    .main { flex: 1; padding: 18px 22px; overflow-x: auto; max-width: 1440px; }
+
+    /* Cards & forms */
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(15,23,42,.04);
+    }
+    .card h3 { color: var(--navy-deep); margin-bottom: 10px; font-size: 17px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .kpi {
+      background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+      border-left: 4px solid var(--teal);
+    }
+    .kpi .lbl { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .kpi .val { font-family: 'JetBrains Mono', monospace; font-size: 22px; font-weight: 700; margin-top: 4px; color: var(--navy-deep); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 10px; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+      font-family: inherit; font-size: 13px; background: #fff; color: var(--text);
+    }
+    input:focus, select:focus, textarea:focus { outline: 2px solid var(--teal); border-color: var(--teal); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 14px; border: none; border-radius: 8px; font-weight: 600; font-size: 13px;
+      cursor: pointer; transition: opacity .15s;
+    }
+    .btn:hover { opacity: .9; }
+    .btn-primary { background: var(--navy); color: #fff; }
+    .btn-teal { background: var(--teal); color: #fff; }
+    .btn-success { background: var(--emerald); color: #fff; }
+    .btn-warn { background: var(--amber); color: #fff; }
+    .btn-danger { background: var(--crimson); color: #fff; }
+    .btn-outline { background: #fff; border: 1px solid var(--border); color: var(--text); }
+    .btn-sm { padding: 5px 9px; font-size: 12px; }
+    .pill {
+      display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 700;
+    }
+    .pill-red { background: var(--crimson-soft); color: var(--crimson); }
+    .pill-orange { background: var(--amber-soft); color: var(--amber); }
+    .pill-green { background: var(--emerald-soft); color: var(--emerald); }
+    .pill-indigo { background: var(--indigo-soft); color: var(--indigo); }
+    .pill-cyan { background: var(--cyan-soft); color: var(--cyan); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { border: 1px solid #E2E8F0; padding: 7px 8px; text-align: left; }
+    th { background: #F8FAFC; color: var(--navy-deep); font-weight: 700; }
+    .r { text-align: right; } .c { text-align: center; }
+    .table-wrap { overflow-x: auto; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: var(--navy-deep); color: #fff;
+      padding: 12px 18px; border-radius: 10px; font-weight: 600; z-index: 99;
+      box-shadow: 0 10px 28px rgba(0,0,0,.28); max-width: 380px;
+    }
+    .toast.err { background: var(--crimson); }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(15,23,42,.55); display: flex;
+      align-items: center; justify-content: center; z-index: 90; padding: 16px;
+    }
+    .modal {
+      background: #fff; border-radius: 16px; padding: 20px; width: 100%; max-width: 680px;
+      max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 50px rgba(0,0,0,.3);
+    }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .row-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+    .summary-strip {
+      background: var(--emerald-soft); color: var(--emerald); border-radius: 10px;
+      padding: 12px 14px; display: flex; justify-content: space-between; align-items: center;
+      font-weight: 700; margin: 10px 0;
+    }
+    .holiday-chip {
+      display: inline-block; background: var(--indigo-soft); color: var(--indigo);
+      padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; margin: 2px;
+    }
+    .holiday-chip.fri { background: var(--amber-soft); color: var(--amber); }
+
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff; }
+      .main { padding: 0; max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <!-- LOGIN VIEW -->
+  <div id="authView" class="auth-wrap">
+    <div class="auth-card">
+      <div class="brand-mark">MP</div>
+      <h1 style="color:#0B2545;font-size:24px;">Monico Bill Manager</h1>
+      <p style="color:#64748B;font-size:13px;margin-top:2px;">Monico Pharma Ltd — Kushtia Depot (Unified Suite)</p>
+
+      <div class="tabs-inline">
+        <button id="authTabId" class="active" onclick="setAuthMode('id')">User ID Login</button>
+        <button id="authTabEmail" onclick="setAuthMode('email')">Email Auth</button>
+      </div>
+
+      <div id="authIdForm">
+        <div style="margin-bottom:10px;">
+          <label>User ID</label>
+          <input id="loginUserId" placeholder="e.g., DA-001 or DIC-01" oninput="lookupUserIdDebounced(this.value)" />
+          <div id="loginLookupStatus" style="font-size:12px;margin-top:4px;color:#64748B;"></div>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label>Password</label>
+          <input id="loginPassword" type="password" placeholder="Enter your password" onkeydown="if(event.key==='Enter')loginById()" />
+        </div>
+        <button class="btn btn-teal" style="width:100%;padding:11px;" onclick="loginById()">Sign In</button>
+      </div>
+
+      <div id="authEmailForm" class="hidden">
+        <div style="margin-bottom:10px;">
+          <label>Email Address</label>
+          <input id="loginEmail" type="email" placeholder="user@example.com" />
+        </div>
+        <div style="margin-bottom:12px;">
+          <label>Password</label>
+          <input id="loginEmailPass" type="password" placeholder="Password" onkeydown="if(event.key==='Enter')loginByEmail()" />
+        </div>
+        <button class="btn btn-primary" style="width:100%;padding:11px;" onclick="loginByEmail()">Sign In with Firebase Auth</button>
+      </div>
+
+      <div id="authError" style="color:#DC2626;font-size:12.5px;font-weight:600;margin-top:10px;"></div>
+      <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+        <span style="color:#64748B;">Firebase: <strong class="mono">bill-managment-system-9eb4b</strong></span>
+        <button class="btn btn-outline btn-sm" onclick="openBootstrapModal()">First-Time Admin Setup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP VIEW -->
+  <div id="appView" class="hidden">
+    <header class="topbar no-print">
+      <div class="topbar-left">
+        <div style="width:34px;height:34px;border-radius:9px;background:#0D9488;display:flex;align-items:center;justify-content:center;font-weight:700;">MP</div>
+        <div>
+          <div style="font-weight:700;font-size:15px;">Monico Bills</div>
+          <div id="topRoleSubtitle" style="font-size:11px;opacity:.75;">Kushtia Depot</div>
+        </div>
+        <div id="suiteSwitch" class="suite-switch hidden">
+          <button id="suiteDeliveryBtn" class="active" onclick="switchSuite('delivery')">Delivery &amp; IOU</button>
+          <button id="suiteOfficeBtn" onclick="switchSuite('office')">Office Bills</button>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="syncPill" class="sync-pill" onclick="refreshAll()">Synced</span>
+        <span id="userLabel" style="font-size:13px;font-weight:600;"></span>
+        <button class="btn btn-outline btn-sm" style="background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.25);" onclick="openChangePasswordModal()">Password</button>
+        <button class="btn btn-danger btn-sm" onclick="logout()">Sign Out</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside id="sidebar" class="sidebar no-print"></aside>
+      <main id="mainContent" class="main"></main>
+    </div>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    // Unified Firebase project config (Bill Management System)
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyBEfqrkg43zgcswURyDkmd_2uRipyPOKNg",
+      authDomain: "bill-managment-system-9eb4b.firebaseapp.com",
+      databaseURL: "https://bill-managment-system-9eb4b-default-rtdb.europe-west1.firebasedatabase.app",
+      projectId: "bill-managment-system-9eb4b",
+      storageBucket: "bill-managment-system-9eb4b.firebasestorage.app",
+      messagingSenderId: "892965689484",
+      appId: "1:892965689484:web:0dff1de9620845dfd643a9"
+    };
+
+    firebase.initializeApp(FIREBASE_CONFIG);
+    const db = firebase.database();
+    const auth = firebase.auth();
+
+    const ADDRESS = '0004-01, Dr Anowarul Korim Sarok, Kanabiler More, Jugiya, Kushtia-7000';
+    const DEFAULT_STAFF = ['Md Sajjad Ahmed', 'Md Shihab Hasan'];
+    const PASS_SALT = 'monico_bms_v2';
+
+    const state = {
+      currentUser: null,
+      suite: 'delivery',
+      tab: 'delivery_dashboard',
+      globalMonth: new Date().toISOString().slice(0, 7),
+      users: {},
+      onlineUsers: {},
+      bills: [],
+      ious: [],
+      topSheets: [],
+      lunchBills: [],
+      cleanBills: [],
+      dinnerBills: [],
+      hsabBills: [],
+      holidays: {},
+      editingBill: null,
+      editingIou: null,
+      editingDinner: null,
+      editingHsab: null,
+      lookupUser: null,
+    };
+
+    // ---- Security & Formatting Helpers ----
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+    function isSafeUrl(u) {
+      try { const p = new URL(u); return p.protocol === 'https:' || p.protocol === 'http:'; } catch { return false; }
+    }
+    function sanitizeKey(k) { return String(k || '').replace(/[.#$[\]/]/g, '_'); }
+    function newId(prefix = '') { return (prefix ? prefix + '_' : '') + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+    function money(n) { return Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+    function whole(n) { return Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 }); }
+    function todayIso() { return new Date().toISOString().slice(0, 10); }
+    function monthLabel(ym) {
+      if (!ym) return 'All Time';
+      const [y, m] = ym.split('-');
+      const names = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      return (names[Number(m) - 1] || m) + '-' + y;
+    }
+    function monthFullShort(ym) {
+      const [y, m] = (ym || todayIso().slice(0,7)).split('-');
+      const names = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+      return `${names[Number(m)-1] || m}-${String(y).slice(-2)}`;
+    }
+    function extractYM(ds) {
+      const p = String(ds || todayIso()).split(/[-/.]/);
+      if (p.length === 3 && p[0].length === 4) return [p[0], p[1].padStart(2, '0')];
+      if (p.length === 3 && p[2].length === 4) return [p[2], p[1].padStart(2, '0')];
+      const cur = todayIso().slice(0, 7).split('-');
+      return [cur[0], cur[1]];
+    }
+    function inMonth(ds, ym) {
+      if (!ym) return true;
+      const [y, m] = extractYM(ds);
+      return `${y}-${m}` === ym;
+    }
+    function isFriday(ds) {
+      const p = String(ds || '').split('-').map(Number);
+      if (p.length !== 3) return false;
+      return new Date(p[0], p[1] - 1, p[2]).getDay() === 5;
+    }
+    function daysAndFridays(ym) {
+      const [y, m] = ym.split('-').map(Number);
+      const total = new Date(y, m, 0).getDate();
+      let fri = 0;
+      for (let d = 1; d <= total; d++) if (new Date(y, m - 1, d).getDay() === 5) fri++;
+      return { total, fri };
+    }
+    function convertWords(n) {
+      n = Math.floor(Math.abs(n));
+      if (n === 0) return 'Zero';
+      const ones = ['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'];
+      const tens = ['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
+      if (n < 20) return ones[n];
+      if (n < 100) return tens[Math.floor(n/10)] + (n%10 ? ' ' + ones[n%10] : '');
+      if (n < 1000) return ones[Math.floor(n/100)] + ' Hundred' + (n%100 ? ' and ' + convertWords(n%100) : '');
+      if (n < 100000) return convertWords(Math.floor(n/1000)) + ' Thousand' + (n%1000 ? ' ' + convertWords(n%1000) : '');
+      if (n < 10000000) return convertWords(Math.floor(n/100000)) + ' Lakh' + (n%100000 ? ' ' + convertWords(n%100000) : '');
+      return convertWords(Math.floor(n/10000000)) + ' Crore' + (n%10000000 ? ' ' + convertWords(n%10000000) : '');
+    }
+    function takaWords(amount) {
+      const amt = Number(amount || 0);
+      if (amt <= 0) return 'Zero Taka Only';
+      const [tk, ps] = amt.toFixed(2).split('.');
+      let out = convertWords(Number(tk)) + ' Taka';
+      if (Number(ps) > 0) out += ' and ' + convertWords(Number(ps)) + ' Paisa';
+      return out + ' Only';
+    }
+    async function sha256Hex(plain) {
+      const buf = new TextEncoder().encode(`${PASS_SALT}:${plain}`);
+      const hash = await crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    function safeEqual(a, b) {
+      if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+      let diff = 0;
+      for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+      return diff === 0;
+    }
+    function toast(msg, isErr = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'toast' + (isErr ? ' err' : '');
+      setTimeout(() => el.classList.add('hidden'), 3400);
+    }
+    function staffList() {
+      const names = [...DEFAULT_STAFF];
+      Object.values(state.users).forEach(u => {
+        if (u && u.isActive !== false && u.name && !names.includes(u.name.trim())) names.push(u.name.trim());
+      });
+      return names;
+    }
+    function genCleaningSerial(dateIso) {
+      const [y, m] = extractYM(dateIso);
+      const yrInt = Number(y);
+      let max = 0;
+      state.cleanBills.forEach(b => {
+        const bn = b.billNo || '';
+        if (bn.startsWith('KSOCB') && bn.length >= 13 && Number(bn.slice(5, 9)) === yrInt) {
+          bn.slice(11).split('+').forEach(p => { const s = parseInt(p, 10); if (!isNaN(s) && s > max) max = s; });
+        }
+      });
+      return `KSOCB${y}${m}${String(max + 1).padStart(2, '0')}`;
+    }
+    function genHsabSerial(dateIso) {
+      const [y, m] = extractYM(dateIso);
+      const yrInt = Number(y);
+      let max = 0;
+      state.hsabBills.forEach(b => {
+        const bn = b.billNo || '';
+        if (bn.startsWith('KSHDAB') && bn.length >= 14 && Number(bn.slice(6, 10)) === yrInt) {
+          const s = parseInt(bn.slice(12), 10);
+          if (!isNaN(s) && s > max) max = s;
+        }
+      });
+      return `KSHDAB${y}${m}${String(max + 1).padStart(2, '0')}`;
+    }
+    function genTopSheetSerial(ym) {
+      const [y, m] = ym.split('-');
+      const yrInt = Number(y);
+      let max = 0;
+      state.topSheets.forEach(r => {
+        const id = r.reportId || '';
+        if (id.startsWith('KSDB') && id.length >= 12 && Number(id.slice(4, 8)) === yrInt) {
+          const s = parseInt(id.slice(10), 10);
+          if (!isNaN(s) && s > max) max = s;
+        }
+      });
+      return `KSDB${y}${m}${String(max + 1).padStart(2, '0')}`;
+    }
+
+    // ---- Holidays API + Fallback ----
+    function fallbackHolidays(yr) {
+      const fixed = [
+        [2,21,'Mother Language Day'], [3,26,'Independence Day'], [4,14,'Bengali New Year'],
+        [5,1,'May Day'], [12,16,'Victory Day'], [12,25,'Christmas Day']
+      ];
+      const extra = yr === 2026 ? [
+        [2,4,'Shab-e-Barat'],[3,17,'Shab-e-Qadr'],[3,20,'Eid ul-Fitr (Day 1)'],[3,21,'Eid ul-Fitr (Day 2)'],
+        [3,22,'Eid ul-Fitr (Day 3)'],[5,1,'Buddha Purnima'],[5,27,'Eid ul-Adha (Day 1)'],[5,28,'Eid ul-Adha (Day 2)'],
+        [5,29,'Eid ul-Adha (Day 3)'],[6,26,'Ashura'],[8,26,'Eid-e-Miladunnabi'],[10,21,'Durga Puja']
+      ] : [];
+      return [...fixed, ...extra].map(([m, d, name]) => ({
+        date: `${yr}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`, name
+      }));
+    }
+    async function ensureHolidays(yr) {
+      if (state.holidays[yr]) return state.holidays[yr];
+      try {
+        const res = await fetch(`https://date.nager.at/api/v3/PublicHolidays/${yr}/BD`);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data) && data.length) {
+            state.holidays[yr] = data.map(h => ({ date: h.date, name: h.localName || h.name }));
+            return state.holidays[yr];
+          }
+        }
+      } catch {}
+      state.holidays[yr] = fallbackHolidays(yr);
+      return state.holidays[yr];
+    }
+
+    // ---- Session & Auth (No hardcoded admin password, no plaintext passwords in storage) ----
+    function saveSession(u) {
+      const safeProfile = { key: u.key, userId: u.userId, name: u.name, phone: u.phone || '', depot: u.depot || 'Kushtia', username: u.username || '', email: u.email || '', role: u.role || 'user', photoUrl: u.photoUrl || '' };
+      sessionStorage.setItem('monico_session', JSON.stringify(safeProfile));
+      state.currentUser = safeProfile;
+    }
+    function restoreSession() {
+      try {
+        const raw = sessionStorage.getItem('monico_session');
+        if (!raw) return;
+        const u = JSON.parse(raw);
+        if (u && u.key && u.role) {
+          state.currentUser = u;
+          enterApp();
+        }
+      } catch {}
+    }
+    function setAuthMode(mode) {
+      document.getElementById('authTabId').classList.toggle('active', mode === 'id');
+      document.getElementById('authTabEmail').classList.toggle('active', mode === 'email');
+      document.getElementById('authIdForm').classList.toggle('hidden', mode !== 'id');
+      document.getElementById('authEmailForm').classList.toggle('hidden', mode !== 'email');
+      document.getElementById('authError').textContent = '';
+    }
+    let lookupTimer = null;
+    function lookupUserIdDebounced(val) {
+      clearTimeout(lookupTimer);
+      state.lookupUser = null;
+      const status = document.getElementById('loginLookupStatus');
+      if (!val.trim()) { status.textContent = ''; return; }
+      status.textContent = 'Searching user...';
+      lookupTimer = setTimeout(async () => {
+        try {
+          const snap = await db.ref('Users').once('value');
+          const all = snap.val() || {};
+          const q = val.trim().toLowerCase();
+          let hit = null;
+          Object.entries(all).forEach(([k, v]) => {
+            if (!v) return;
+            if (String(v.userId || '').toLowerCase() === q || String(v.username || '').toLowerCase() === q || k.toLowerCase() === q) {
+              hit = { key: k, ...v };
+            }
+          });
+          if (hit) {
+            state.lookupUser = hit;
+            status.innerHTML = `<span style="color:#059669;font-weight:600;">Found: ${esc(hit.name)} (${esc((hit.role || 'user').toUpperCase())})</span>`;
+          } else {
+            status.innerHTML = `<span style="color:#DC2626;">User not found</span>`;
+          }
+        } catch (err) {
+          status.textContent = 'Cannot reach Firebase: ' + err.message;
+        }
+      }, 300);
+    }
+    async function loginById() {
+      const errEl = document.getElementById('authError');
+      errEl.textContent = '';
+      const pass = document.getElementById('loginPassword').value;
+      if (!state.lookupUser) {
+        errEl.textContent = 'Enter a valid User ID first.'; return;
+      }
+      const u = state.lookupUser;
+      if (u.isActive === false) { errEl.textContent = 'Account is deactivated.'; return; }
+      try {
+        // Check Firebase Auth first if email exists
+        if (u.email) {
+          try {
+            await auth.signInWithEmailAndPassword(u.email, pass);
+            saveSession(u); enterApp(); return;
+          } catch {}
+        }
+        const hashed = await sha256Hex(pass);
+        const storedHash = String(u.passwordHash || '');
+        const storedLegacy = String(u.password || '');
+        if ((storedHash && safeEqual(storedHash, hashed)) || (!storedHash && storedLegacy && safeEqual(storedLegacy, pass))) {
+          // Upgrade legacy plaintext password to salted SHA-256 automatically
+          if (!storedHash && storedLegacy) {
+            await db.ref('Users/' + u.key).update({ passwordHash: hashed, password: null });
+          }
+          saveSession(u); enterApp();
+        } else {
+          errEl.textContent = 'Incorrect password.';
+        }
+      } catch (e) {
+        errEl.textContent = e.message || 'Sign-in failed.';
+      }
+    }
+    async function loginByEmail() {
+      const errEl = document.getElementById('authError');
+      errEl.textContent = '';
+      const email = document.getElementById('loginEmail').value.trim();
+      const pass = document.getElementById('loginEmailPass').value;
+      if (!email || !pass) { errEl.textContent = 'Enter email and password.'; return; }
+      try {
+        const cred = await auth.signInWithEmailAndPassword(email, pass);
+        const snap = await db.ref('Users').once('value');
+        const all = snap.val() || {};
+        let found = null;
+        Object.entries(all).forEach(([k, v]) => {
+          if (v && String(v.email || '').toLowerCase() === email.toLowerCase()) found = { key: k, ...v };
+        });
+        if (!found) {
+          errEl.textContent = 'Signed in, but no matching profile exists in Users node.';
+          await auth.signOut();
+          return;
+        }
+        if (found.isActive === false) { errEl.textContent = 'Account is deactivated.'; await auth.signOut(); return; }
+        saveSession(found); enterApp();
+      } catch (e) {
+        errEl.textContent = e.message || 'Firebase Auth failed.';
+      }
+    }
+    function openBootstrapModal() {
+      showModal('First-Time Admin Setup', `
+        <p style="font-size:12.5px;color:#475569;margin-bottom:10px;">Creates the initial Super Admin (RSM) or Admin (DIC) account only if the database has no users yet.</p>
+        <div class="grid">
+          <div><label>User ID *</label><input id="bsId" placeholder="DIC-01" /></div>
+          <div><label>Full Name *</label><input id="bsName" placeholder="Full Name" /></div>
+          <div><label>Phone</label><input id="bsPhone" /></div>
+          <div><label>Depot</label><input id="bsDepot" value="Kushtia" /></div>
+          <div><label>Email (optional)</label><input id="bsEmail" type="email" /></div>
+          <div><label>Password (min 6 chars) *</label><input id="bsPass" type="password" /></div>
+        </div>
+        <button class="btn btn-teal" style="width:100%;" onclick="submitBootstrap()">Create Initial Admin</button>
+      `);
+    }
+    async function submitBootstrap() {
+      const uid = document.getElementById('bsId').value.trim();
+      const name = document.getElementById('bsName').value.trim();
+      const phone = document.getElementById('bsPhone').value.trim();
+      const depot = document.getElementById('bsDepot').value.trim() || 'Kushtia';
+      const email = document.getElementById('bsEmail').value.trim();
+      const pass = document.getElementById('bsPass').value;
+      if (!uid || !name || pass.length < 6) { toast('Fill ID, Name, and 6+ char password', true); return; }
+      const snap = await db.ref('Users').once('value');
+      if (snap.exists() && Object.keys(snap.val() || {}).length > 0) {
+        toast('Admin already exists. Use normal login.', true); closeModal(); return;
+      }
+      const key = sanitizeKey(uid);
+      const hash = await sha256Hex(pass);
+      const rec = { userId: uid, name, phone, depot, username: uid, email, role: 'admin', isActive: true, passwordHash: hash };
+      if (email) {
+        try { await auth.createUserWithEmailAndPassword(email, pass); } catch {}
+      }
+      await db.ref('Users/' + key).set(rec);
+      closeModal();
+      saveSession({ key, ...rec });
+      enterApp();
+      toast('Initial admin created!');
+    }
+    async function logout() {
+      if (state.currentUser) {
+        try { await db.ref('OnlineUsers/' + state.currentUser.key).remove(); } catch {}
+      }
+      try { await auth.signOut(); } catch {}
+      sessionStorage.removeItem('monico_session');
+      state.currentUser = null;
+      document.getElementById('appView').classList.add('hidden');
+      document.getElementById('authView').classList.remove('hidden');
+    }
+
+    function openChangePasswordModal() {
+      showModal('Change Password', `
+        <div style="margin-bottom:8px;"><label>Current Password</label><input id="cpCur" type="password" /></div>
+        <div style="margin-bottom:8px;"><label>New Password (min 6 chars)</label><input id="cpNew" type="password" /></div>
+        <div style="margin-bottom:12px;"><label>Confirm Password</label><input id="cpCon" type="password" /></div>
+        <button class="btn btn-teal" style="width:100%;" onclick="submitChangePassword()">Update Password</button>
+      `);
+    }
+    async function submitChangePassword() {
+      const cur = document.getElementById('cpCur').value;
+      const np = document.getElementById('cpNew').value;
+      const con = document.getElementById('cpCon').value;
+      if (np.length < 6 || np !== con) { toast('Passwords must match (6+ chars)', true); return; }
+      const snap = await db.ref('Users/' + state.currentUser.key).once('value');
+      const u = snap.val();
+      if (!u) { toast('User missing', true); return; }
+      const curHash = await sha256Hex(cur);
+      if ((u.passwordHash && !safeEqual(u.passwordHash, curHash)) || (!u.passwordHash && u.password !== cur)) {
+        toast('Current password is incorrect', true); return;
+      }
+      await db.ref('Users/' + state.currentUser.key).update({ passwordHash: await sha256Hex(np), password: null });
+      closeModal();
+      toast('Password updated');
+    }
+
+    // ---- Realtime Data Loading ----
+    function enterApp() {
+      document.getElementById('authView').classList.add('hidden');
+      document.getElementById('appView').classList.remove('hidden');
+      const u = state.currentUser;
+      document.getElementById('userLabel').textContent = u.name;
+      document.getElementById('topRoleSubtitle').textContent = `Kushtia Depot • ${u.role.toUpperCase()}`;
+      const canOffice = u.role === 'admin' || u.role === 'superadmin';
+      document.getElementById('suiteSwitch').classList.toggle('hidden', !canOffice);
+      state.suite = 'delivery';
+      state.tab = 'delivery_dashboard';
+      db.ref('OnlineUsers/' + u.key).set({ name: u.name, role: u.role, lastOnline: Date.now() });
+      db.ref('OnlineUsers/' + u.key).onDisconnect().remove();
+      attachListeners();
+      ensureHolidays(new Date().getFullYear()).then(() => render());
+      render();
+    }
+
+    let listenersAttached = false;
+    function attachListeners() {
+      if (listenersAttached) return;
+      listenersAttached = true;
+      db.ref('.info/connected').on('value', s => {
+        const pill = document.getElementById('syncPill');
+        pill.textContent = s.val() ? 'Synced' : 'Offline';
+        pill.className = 'sync-pill' + (s.val() ? '' : ' offline');
+      });
+      db.ref('Users').on('value', s => { state.users = s.val() || {}; render(); });
+      db.ref('OnlineUsers').on('value', s => { state.onlineUsers = s.val() || {}; if (state.tab === 'delivery_dashboard') render(); });
+      db.ref('Bills').on('value', s => {
+        const list = [];
+        const root = s.val() || {};
+        Object.entries(root).forEach(([yr, months]) => {
+          Object.entries(months || {}).forEach(([mo, das]) => {
+            Object.entries(das || {}).forEach(([daKey, recs]) => {
+              Object.entries(recs || {}).forEach(([id, v]) => {
+                if (v && typeof v === 'object') list.push({ id, year: yr, month: mo, daKey, ...v });
+              });
+            });
+          });
+        });
+        list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        state.bills = list;
+        render();
+      });
+      db.ref('IOU_List').on('value', s => {
+        const list = [];
+        const root = s.val() || {};
+        Object.entries(root).forEach(([yr, months]) => {
+          Object.entries(months || {}).forEach(([mo, das]) => {
+            Object.entries(das || {}).forEach(([daKey, recs]) => {
+              Object.entries(recs || {}).forEach(([id, v]) => {
+                if (v && typeof v === 'object') list.push({ id, year: yr, month: mo, daKey, ...v });
+              });
+            });
+          });
+        });
+        state.ious = list.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+        render();
+      });
+      db.ref('TopSheets').on('value', s => {
+        const list = [];
+        Object.values(s.val() || {}).forEach(months => {
+          Object.values(months || {}).forEach(reports => {
+            Object.values(reports || {}).forEach(r => { if (r && r.reportId) list.push(r); });
+          });
+        });
+        state.topSheets = list.sort((a, b) => (b.generatedAt || 0) - (a.generatedAt || 0));
+        render();
+      });
+      ['lunchBills','cleanBills','dinnerBills','hsabBills'].forEach(node => {
+        db.ref(node).on('value', s => {
+          const val = s.val() || {};
+          state[node] = Object.entries(val).map(([id, v]) => ({ id, ...v })).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+          if (state.suite === 'office') render();
+        });
+      });
+    }
+    function refreshAll() { render(); toast('Data synced with Firebase'); }
+
+    // ---- Navigation ----
+    function getNavItems() {
+      const role = state.currentUser?.role || 'user';
+      if (state.suite === 'office') {
+        return [
+          ['office_dashboard', 'Overview'],
+          ['office_lunch', 'Lunch Bill'],
+          ['office_cleaning', 'Cleaning Bill'],
+          ['office_dinner', 'Dinner Bill'],
+          ['office_hsab', 'Holiday Duty (HSAB)'],
+        ];
+      }
+      if (role === 'user') {
+        return [
+          ['delivery_dashboard', 'Dashboard'],
+          ['delivery_entry', 'Bill Entry'],
+          ['delivery_history', 'My Bills'],
+        ];
+      }
+      if (role === 'superadmin') {
+        return [
+          ['delivery_dashboard', 'Dashboard'],
+          ['delivery_history', 'Check & Approve'],
+          ['delivery_approved', 'Approved History'],
+          ['delivery_summary', 'Bill Summary'],
+          ['delivery_topsheet', 'Top Sheet'],
+          ['settings', 'Backup / Settings'],
+        ];
+      }
+      return [
+        ['delivery_dashboard', 'Dashboard'],
+        ['delivery_entry', 'Bill Entry'],
+        ['delivery_history', 'Pending / Check'],
+        ['delivery_approved', 'Approved History'],
+        ['delivery_iou', 'IOU Register'],
+        ['delivery_summary', 'Bill Summary'],
+        ['delivery_topsheet', 'Top Sheet'],
+        ['users', 'Users'],
+        ['settings', 'Backup / Settings'],
+      ];
+    }
+    function switchSuite(s) {
+      state.suite = s;
+      document.getElementById('suiteDeliveryBtn').classList.toggle('active', s === 'delivery');
+      document.getElementById('suiteOfficeBtn').classList.toggle('active', s === 'office');
+      state.tab = s === 'office' ? 'office_dashboard' : 'delivery_dashboard';
+      render();
+    }
+    function goTab(t) { state.tab = t; render(); }
+
+    function render() {
+      if (!state.currentUser) return;
+      const items = getNavItems();
+      if (!items.some(([k]) => k === state.tab)) state.tab = items[0][0];
+      document.getElementById('sidebar').innerHTML = items.map(([k, lbl]) =>
+        `<button class="nav-btn ${state.tab === k ? 'active' : ''}" onclick="goTab('${k}')">${esc(lbl)}</button>`
+      ).join('');
+
+      const main = document.getElementById('mainContent');
+      switch (state.tab) {
+        case 'delivery_dashboard': main.innerHTML = viewDeliveryDashboard(); break;
+        case 'delivery_entry': main.innerHTML = viewDeliveryEntry(); break;
+        case 'delivery_history': main.innerHTML = viewDeliveryHistory(false); break;
+        case 'delivery_approved': main.innerHTML = viewDeliveryHistory(true); break;
+        case 'delivery_iou': main.innerHTML = viewIou(); break;
+        case 'delivery_summary': main.innerHTML = viewSummary(); break;
+        case 'delivery_topsheet': main.innerHTML = viewTopSheet(); break;
+        case 'users': main.innerHTML = viewUsers(); break;
+        case 'settings': main.innerHTML = viewSettings(); break;
+        case 'office_dashboard': main.innerHTML = viewOfficeDashboard(); break;
+        case 'office_lunch': main.innerHTML = viewOfficeLunch(); break;
+        case 'office_cleaning': main.innerHTML = viewOfficeCleaning(); break;
+        case 'office_dinner': main.innerHTML = viewOfficeDinner(); break;
+        case 'office_hsab': main.innerHTML = viewOfficeHsab(); break;
+      }
+    }
+
+    function monthFilterHtml() {
+      return `<div class="toolbar no-print">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <label style="margin:0;">Global Month:</label>
+          <input type="month" value="${esc(state.globalMonth)}" onchange="state.globalMonth=this.value;render();" style="width:165px;" />
+          <button class="btn btn-outline btn-sm" onclick="state.globalMonth='';render();">All Time</button>
+        </div>
+      </div>`;
+    }
+
+    // ---- Delivery Views ----
+    function viewDeliveryDashboard() {
+      const mBills = state.bills.filter(b => b.status !== 'draft' && inMonth(b.submitDate || b.depDate, state.globalMonth));
+      const mIous = state.ious.filter(i => inMonth(i.date, state.globalMonth));
+      const role = state.currentUser.role;
+      const myBills = role === 'user' ? mBills.filter(b => b.daKey === state.currentUser.key) : mBills;
+      const approvedTotal = myBills.filter(b => b.status === 'green').reduce((s, b) => s + Number(b.totalAmount || 0), 0);
+      const pendingCount = myBills.filter(b => b.status === 'red').length;
+      const checkedCount = myBills.filter(b => b.status === 'orange').length;
+      const iouTotal = (role === 'user' ? mIous.filter(i => i.daKey === state.currentUser.key) : mIous)
+        .reduce((s, i) => s + Number(i.taka || 0) + Number(i.extraPayable || 0), 0);
+      const online = Object.values(state.onlineUsers);
+
+      return `${monthFilterHtml()}
+      <div class="kpi-grid">
+        <div class="kpi" style="border-left-color:#059669;"><div class="lbl">Approved Bills (Tk)</div><div class="val">৳${money(approvedTotal)}</div></div>
+        <div class="kpi" style="border-left-color:#DC2626;"><div class="lbl">Pending Review</div><div class="val">${pendingCount}</div></div>
+        <div class="kpi" style="border-left-color:#D97706;"><div class="lbl">Checked (RSM Queue)</div><div class="val">${checkedCount}</div></div>
+        <div class="kpi" style="border-left-color:#4F46E5;"><div class="lbl">IOU Issued (Tk)</div><div class="val">৳${money(iouTotal)}</div></div>
+        <div class="kpi" style="border-left-color:#0891B2;"><div class="lbl">Online Users</div><div class="val">${online.length}</div></div>
+      </div>
+      <div class="card">
+        <h3>Online Now</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          ${online.length ? online.map(u => `<span class="pill pill-green">${esc(u.name)} (${esc((u.role||'user').toUpperCase())})</span>`).join('') : '<span style="color:#64748B;">No active users</span>'}
+        </div>
+      </div>
+      <div class="card">
+        <h3>Active Unbilled IOUs</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Date</th><th>DA</th><th>Type</th><th>Territory</th><th class="r">Taka</th><th>Action</th></tr></thead>
+          <tbody>
+            ${mIous.filter(i => i.status !== 'used' && (role !== 'user' || i.daKey === state.currentUser.key)).map(i => `
+              <tr><td>${esc(i.date)}</td><td>${esc(i.daName)}</td><td>${esc(i.type)}</td><td>${esc(i.territory)}</td>
+              <td class="r mono">৳${money(Number(i.taka||0)+Number(i.extraPayable||0))}</td>
+              <td><button class="btn btn-teal btn-sm" onclick="startBillFromIou('${esc(i.id)}')">Enter Bill</button></td></tr>
+            `).join('') || '<tr><td colspan="6" class="c" style="color:#64748B;">No active IOUs for this period.</td></tr>'}
+          </tbody>
+        </table></div>
+      </div>`;
+    }
+
+    function startBillFromIou(iouId) {
+      const iou = state.ious.find(x => x.id === iouId);
+      if (!iou) return;
+      state.editingBill = {
+        daName: iou.daName, daKey: iou.daKey, depDate: iou.date, retDate: iou.date, submitDate: todayIso(),
+        route: iou.territory, mpo: iou.mpo, summaryNo: iou.summary, invoiceVal: iou.sales,
+        returnVal: iou.returnVal, soldVal: iou.soldVal, invoiceQty: iou.qty, bundleQty: iou.bundleQty,
+        iouId: iou.id, iouAmount: iou.taka, expenses: [{ date: iou.date, from: 'Kushtia', to: iou.territory || '', mode: 'Bus', amount: 0, da: 0, deduction: 0 }]
+      };
+      goTab('delivery_entry');
+    }
+
+    function viewDeliveryEntry() {
+      const b = state.editingBill || { depDate: todayIso(), retDate: todayIso(), submitDate: todayIso(), daName: state.currentUser.name, daKey: state.currentUser.key, expenses: [{ date: todayIso(), from: 'Kushtia', to: '', mode: 'Bus', amount: 0, da: 0, deduction: 0 }] };
+      const isEdit = Boolean(b.id);
+      const daOpts = Object.entries(state.users).filter(([, u]) => u && u.isActive !== false).map(([k, u]) => `<option value="${esc(k)}" ${b.daKey === k ? 'selected' : ''}>${esc(u.name)} (${esc(u.userId||k)})</option>`).join('');
+      const rows = (b.expenses || []).map((e, idx) => `
+        <tr>
+          <td><input type="date" id="exDate_${idx}" value="${esc(e.date || todayIso())}" /></td>
+          <td><input id="exFrom_${idx}" value="${esc(e.from || '')}" /></td>
+          <td><input id="exTo_${idx}" value="${esc(e.to || '')}" /></td>
+          <td><select id="exMode_${idx}">${['Bus','Van','Rickshaw','CNG','Bike','Auto','Train','Other'].map(m => `<option ${e.mode===m?'selected':''}>${m}</option>`).join('')}</select></td>
+          <td><input type="number" id="exAmt_${idx}" value="${esc(e.amount || 0)}" /></td>
+          <td><input type="number" id="exDa_${idx}" value="${esc(e.da || 0)}" /></td>
+          <td><input type="number" id="exDed_${idx}" value="${esc(e.deduction || 0)}" ${state.currentUser.role === 'user' ? 'disabled' : ''} /></td>
+          <td class="c"><button class="btn btn-danger btn-sm" onclick="removeExpRow(${idx})">×</button></td>
+        </tr>`).join('');
+
+      return `<div class="card">
+        <div class="toolbar">
+          <h3>${isEdit ? 'Edit Delivery Bill' : 'New Delivery Expense Bill'}</h3>
+          <div style="display:flex;gap:8px;">
+            <label class="btn btn-outline btn-sm" style="margin:0;cursor:pointer;">
+              Import Excel (.xlsx)
+              <input type="file" accept=".xlsx,.xls,.csv" style="display:none;" onchange="importDeliveryExcel(this.files[0])" />
+            </label>
+            ${isEdit ? `<button class="btn btn-outline btn-sm" onclick="state.editingBill=null;goTab('delivery_history');">Cancel</button>` : ''}
+          </div>
+        </div>
+        <div class="grid">
+          <div><label>Delivery Assistant</label><select id="beDa">${daOpts}</select></div>
+          <div><label>Departure Date</label><input id="beDep" type="date" value="${esc(b.depDate || todayIso())}" /></div>
+          <div><label>Return Date</label><input id="beRet" type="date" value="${esc(b.retDate || todayIso())}" /></div>
+          <div><label>Bill Submit Date</label><input id="beSub" type="date" value="${esc(b.submitDate || todayIso())}" /></div>
+          <div><label>Route / Territory</label><input id="beRoute" value="${esc(b.route || '')}" /></div>
+          <div><label>MPO</label><input id="beMpo" value="${esc(b.mpo || '')}" /></div>
+          <div><label>Summary No</label><input id="beSum" value="${esc(b.summaryNo || '')}" /></div>
+          <div><label>TP Sales (Tk)</label><input id="beSales" type="number" value="${esc(b.invoiceVal || 0)}" /></div>
+          <div><label>Return Val (Tk)</label><input id="beReturn" type="number" value="${esc(b.returnVal || 0)}" /></div>
+          <div><label>Invoice Qty</label><input id="beQty" type="number" value="${esc(b.invoiceQty || 0)}" /></div>
+          <div><label>Bundle Qty</label><input id="beBundle" type="number" value="${esc(b.bundleQty || 0)}" /></div>
+          <div><label>Remarks</label><input id="beRemarks" value="${esc(b.remarks || '')}" /></div>
+        </div>
+        <div class="table-wrap" style="margin:10px 0;">
+          <table>
+            <thead><tr><th>Date</th><th>From</th><th>To</th><th>Mode</th><th>Amount</th><th>DA</th><th>Deduction</th><th></th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-outline" onclick="addExpRow()">+ Add Expense Row</button>
+          <button class="btn btn-warn" onclick="saveDeliveryBill('draft')">Save Draft</button>
+          <button class="btn btn-teal" onclick="saveDeliveryBill('${isEdit && b.status === 'green' ? 'green' : 'red'}')">${isEdit ? 'Update Bill' : 'Submit Bill'}</button>
+        </div>
+      </div>`;
+    }
+
+    function captureEntryDraft() {
+      const b = state.editingBill || {};
+      const expenses = (b.expenses || []).map((_, idx) => ({
+        date: document.getElementById('exDate_' + idx)?.value || todayIso(),
+        from: document.getElementById('exFrom_' + idx)?.value || '',
+        to: document.getElementById('exTo_' + idx)?.value || '',
+        mode: document.getElementById('exMode_' + idx)?.value || 'Bus',
+        amount: Number(document.getElementById('exAmt_' + idx)?.value || 0),
+        da: Number(document.getElementById('exDa_' + idx)?.value || 0),
+        deduction: Number(document.getElementById('exDed_' + idx)?.value || 0),
+      }));
+      const daKey = document.getElementById('beDa')?.value || state.currentUser.key;
+      return {
+        ...b,
+        daKey,
+        daName: state.users[daKey]?.name || state.currentUser.name,
+        depDate: document.getElementById('beDep')?.value || todayIso(),
+        retDate: document.getElementById('beRet')?.value || todayIso(),
+        submitDate: document.getElementById('beSub')?.value || todayIso(),
+        route: document.getElementById('beRoute')?.value || '',
+        mpo: document.getElementById('beMpo')?.value || '',
+        summaryNo: document.getElementById('beSum')?.value || '',
+        invoiceVal: Number(document.getElementById('beSales')?.value || 0),
+        returnVal: Number(document.getElementById('beReturn')?.value || 0),
+        invoiceQty: Number(document.getElementById('beQty')?.value || 0),
+        bundleQty: Number(document.getElementById('beBundle')?.value || 0),
+        remarks: document.getElementById('beRemarks')?.value || '',
+        expenses,
+      };
+    }
+    function addExpRow() { const d = captureEntryDraft(); d.expenses.push({ date: d.depDate, from: '', to: '', mode: 'Bus', amount: 0, da: 0, deduction: 0 }); state.editingBill = d; render(); }
+    function removeExpRow(idx) { const d = captureEntryDraft(); d.expenses.splice(idx, 1); state.editingBill = d; render(); }
+    async function importDeliveryExcel(file) {
+      if (!file || typeof XLSX === 'undefined') { toast('Excel parser unavailable', true); return; }
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(sheet);
+      const d = captureEntryDraft();
+      const parsed = rows.map(r => ({
+        date: String(r.Date || r.date || d.depDate),
+        from: String(r.From || r.from || ''),
+        to: String(r.To || r.to || ''),
+        mode: String(r.Mode || r.mode || 'Bus'),
+        amount: Number(r.Amount || r.amount || 0),
+        da: Number(r.DA || r.da || 0),
+        deduction: 0,
+      })).filter(x => x.from || x.to || x.amount > 0);
+      if (parsed.length) { d.expenses = parsed; state.editingBill = d; render(); toast(`Imported ${parsed.length} rows`); }
+      else toast('No valid expense rows found', true);
+    }
+    async function saveDeliveryBill(status) {
+      const d = captureEntryDraft();
+      const gross = d.expenses.reduce((s, e) => s + e.amount + e.da, 0);
+      const ded = d.expenses.reduce((s, e) => s + e.deduction, 0);
+      const net = Math.max(0, gross - ded);
+      const [y, m] = extractYM(d.submitDate || d.depDate);
+      const id = d.id || newId('BILL');
+      const rec = {
+        ...d, id, status,
+        soldVal: d.invoiceVal - d.returnVal,
+        originalAmount: gross, deduction: ded, totalAmount: net,
+        depot: state.users[d.daKey]?.depot || 'Kushtia',
+        timestamp: d.timestamp || Date.now(),
+      };
+      delete rec.year; delete rec.month;
+      await db.ref(`Bills/${y}/${m}/${d.daKey}/${id}`).set(rec);
+      if (d.iouId) {
+        const iou = state.ious.find(x => x.id === d.iouId);
+        if (iou) await db.ref(`IOU_List/${iou.year}/${iou.month}/${iou.daKey}/${iou.id}`).update({ status: 'used' });
+      }
+      state.editingBill = null;
+      toast(status === 'draft' ? 'Draft saved' : 'Delivery bill saved');
+      goTab(status === 'green' ? 'delivery_approved' : 'delivery_history');
+    }
+
+    function viewDeliveryHistory(approvedOnly) {
+      const role = state.currentUser.role;
+      let list = state.bills.filter(b => inMonth(b.submitDate || b.depDate, state.globalMonth));
+      if (approvedOnly) list = list.filter(b => b.status === 'green');
+      else if (role === 'user') list = list.filter(b => b.daKey === state.currentUser.key && b.status !== 'green');
+      else list = list.filter(b => b.status !== 'green' && b.status !== 'draft');
+
+      return `${monthFilterHtml()}
+      <div class="card">
+        <div class="toolbar">
+          <h3>${approvedOnly ? 'Approved Bills History' : 'Pending & Checked Bills'} (${list.length})</h3>
+          ${approvedOnly && list.length ? `<button class="btn btn-primary btn-sm no-print" onclick="printBatchDelivery()">Print Batch (10/page)</button>` : ''}
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Date</th><th>DA</th><th>Route</th><th class="r">Sales</th><th class="r">Net Bill</th><th>Status</th><th class="no-print">Actions</th></tr></thead>
+          <tbody>
+            ${list.map(b => {
+              const cls = b.status === 'green' ? 'pill-green' : b.status === 'orange' ? 'pill-orange' : 'pill-red';
+              const lbl = b.status === 'green' ? 'Approved' : b.status === 'orange' ? 'Checked' : (b.status === 'draft' ? 'Draft' : 'Pending');
+              return `<tr>
+                <td>${esc(b.submitDate || b.depDate)}</td><td>${esc(b.daName)}</td><td>${esc(b.route)}</td>
+                <td class="r mono">৳${money(b.invoiceVal)}</td><td class="r mono"><strong>৳${money(b.totalAmount)}</strong></td>
+                <td><span class="pill ${cls}">${lbl}</span></td>
+                <td class="no-print"><div class="row-actions">
+                  ${role !== 'user' && b.status === 'red' ? `<button class="btn btn-warn btn-sm" onclick="markChecked('${esc(b.id)}')">Check</button>` : ''}
+                  ${role !== 'user' && b.status === 'orange' ? `<button class="btn btn-success btn-sm" onclick="approveBill('${esc(b.id)}')">Approve</button>` : ''}
+                  <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button>
+                  <button class="btn btn-primary btn-sm" onclick="printDelivery('${esc(b.id)}')">Print</button>
+                  ${role !== 'user' || b.status === 'draft' ? `<button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>` : ''}
+                </div></td>
+              </tr>`;
+            }).join('') || '<tr><td colspan="7" class="c" style="color:#64748B;">No records found.</td></tr>'}
+          </tbody>
+        </table></div>
+      </div>`;
+    }
+    function editBill(id) { const b = state.bills.find(x => x.id === id); if (b) { state.editingBill = JSON.parse(JSON.stringify(b)); goTab('delivery_entry'); } }
+    async function markChecked(id) {
+      const b = state.bills.find(x => x.id === id); if (!b) return;
+      await db.ref(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`).update({ status: 'orange', checkedBy: state.currentUser.name });
+      toast('Bill marked as Checked');
+    }
+    async function approveBill(id) {
+      const b = state.bills.find(x => x.id === id); if (!b) return;
+      await db.ref(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`).update({ status: 'green', approvedBy: state.currentUser.name, recheckedBy: state.currentUser.name });
+      toast('Bill approved');
+    }
+    async function deleteBill(id) {
+      const b = state.bills.find(x => x.id === id); if (!b || !confirm('Delete this bill?')) return;
+      await db.ref(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`).remove();
+      if (b.iouId) {
+        const iou = state.ious.find(x => x.id === b.iouId);
+        if (iou) await db.ref(`IOU_List/${iou.year}/${iou.month}/${iou.daKey}/${iou.id}`).update({ status: 'active' });
+      }
+      toast('Bill deleted');
+    }
+
+    function viewIou() {
+      const daOpts = Object.entries(state.users).filter(([, u]) => u && u.isActive !== false).map(([k, u]) => `<option value="${esc(k)}">${esc(u.name)}</option>`).join('');
+      const list = state.ious.filter(i => inMonth(i.date, state.globalMonth));
+      return `${monthFilterHtml()}
+      <div class="card">
+        <h3>New IOU Entry</h3>
+        <div class="grid">
+          <div><label>Date</label><input id="iouDate" type="date" value="${todayIso()}" /></div>
+          <div><label>DA</label><select id="iouDa">${daOpts}</select></div>
+          <div><label>Type</label><select id="iouType"><option>Delivery</option><option>Collection</option><option>Return</option><option>General</option><option>Bill Payment</option></select></div>
+          <div><label>Territory</label><input id="iouTer" /></div>
+          <div><label>TP Sales</label><input id="iouSales" type="number" value="0" /></div>
+          <div><label>Taka (IOU)</label><input id="iouTaka" type="number" value="0" /></div>
+          <div><label>Remarks</label><input id="iouRem" /></div>
+        </div>
+        <button class="btn btn-teal" onclick="saveIou()">Save IOU</button>
+      </div>
+      <div class="card">
+        <h3>IOU Register (${list.length})</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Date</th><th>DA</th><th>Type</th><th>Territory</th><th class="r">Sales</th><th class="r">Taka</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            ${list.map(i => `<tr>
+              <td>${esc(i.date)}</td><td>${esc(i.daName)}</td><td>${esc(i.type)}</td><td>${esc(i.territory)}</td>
+              <td class="r mono">৳${money(i.sales)}</td>
+              <td class="r mono"><strong>৳${money(Number(i.taka||0)+Number(i.extraPayable||0))}</strong></td>
+              <td><span class="pill ${i.status==='used'?'pill-green':'pill-orange'}">${esc(i.status||'active')}</span></td>
+              <td><button class="btn btn-danger btn-sm" onclick="deleteIou('${esc(i.id)}')">Del</button></td>
+            </tr>`).join('') || '<tr><td colspan="8" class="c" style="color:#64748B;">No IOU entries found.</td></tr>'}
+          </tbody>
+        </table></div>
+      </div>`;
+    }
+    async function saveIou() {
+      const date = document.getElementById('iouDate').value || todayIso();
+      const daKey = document.getElementById('iouDa').value;
+      const [y, m] = extractYM(date);
+      const id = newId('IOU');
+      const rec = {
+        id, date, daKey, daName: state.users[daKey]?.name || daKey,
+        type: document.getElementById('iouType').value,
+        territory: document.getElementById('iouTer').value.trim(),
+        sales: Number(document.getElementById('iouSales').value || 0),
+        taka: Number(document.getElementById('iouTaka').value || 0),
+        remarks: document.getElementById('iouRem').value.trim(),
+        status: 'active',
+      };
+      await db.ref(`IOU_List/${y}/${m}/${daKey}/${id}`).set(rec);
+      toast('IOU saved');
+    }
+    async function deleteIou(id) {
+      const i = state.ious.find(x => x.id === id); if (!i || !confirm('Delete this IOU?')) return;
+      await db.ref(`IOU_List/${i.year}/${i.month}/${i.daKey}/${i.id}`).remove();
+      toast('IOU deleted');
+    }
+
+    function viewSummary() {
+      const approved = state.bills.filter(b => b.status === 'green' && inMonth(b.submitDate || b.depDate, state.globalMonth));
+      const agg = {};
+      approved.forEach(b => { agg[b.daName] = (agg[b.daName] || 0) + Number(b.totalAmount || 0); });
+      const total = Object.values(agg).reduce((a, b) => a + b, 0);
+      return `${monthFilterHtml()}
+      <div class="card">
+        <h3>Approved Bill Summary — ${esc(monthLabel(state.globalMonth))}</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>#</th><th>Delivery Assistant</th><th class="r">Approved Total (Tk)</th></tr></thead>
+          <tbody>
+            ${Object.entries(agg).sort().map(([da, amt], i) => `<tr><td>${i+1}</td><td>${esc(da)}</td><td class="r mono"><strong>৳${money(amt)}</strong></td></tr>`).join('') || '<tr><td colspan="3" class="c">No approved bills</td></tr>'}
+            <tr style="background:#F8FAFC;font-weight:700;"><td colspan="2" class="r">GRAND TOTAL</td><td class="r mono">৳${money(total)}</td></tr>
+          </tbody>
+        </table></div>
+      </div>`;
+    }
+
+    function viewTopSheet() {
+      const ym = state.globalMonth || todayIso().slice(0, 7);
+      return `${monthFilterHtml()}
+      <div class="card">
+        <h3>Generate Monthly Top Sheet (${esc(monthLabel(ym))})</h3>
+        <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;">
+          <div><label>Total TP Sales (Tk)</label><input id="tsSales" type="number" style="width:220px;" placeholder="0" /></div>
+          <button class="btn btn-teal" onclick="generateTopSheet()">Generate &amp; Save Top Sheet</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Saved Top Sheets (${state.topSheets.length})</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Report ID</th><th>Month</th><th>Generated By</th><th class="r">Sales</th><th class="r">Grand Total</th><th class="r">Cost %</th><th>Print</th></tr></thead>
+          <tbody>
+            ${state.topSheets.map(r => `<tr>
+              <td class="mono"><strong>${esc(r.reportId)}</strong></td><td>${esc(r.monthLabel)}</td><td>${esc(r.generatedBy)}</td>
+              <td class="r mono">৳${money(r.sales)}</td><td class="r mono">৳${money(r.grandTotal)}</td><td class="r">${Number(r.costPercent||0).toFixed(2)}%</td>
+              <td><button class="btn btn-primary btn-sm" onclick="printTopSheet('${esc(r.reportId)}')">Print</button></td>
+            </tr>`).join('') || '<tr><td colspan="7" class="c">No reports yet.</td></tr>'}
+          </tbody>
+        </table></div>
+      </div>`;
+    }
+    async function generateTopSheet() {
+      const ym = state.globalMonth || todayIso().slice(0, 7);
+      const sales = Number(document.getElementById('tsSales').value || 0);
+      const approved = state.bills.filter(b => b.status === 'green' && inMonth(b.submitDate || b.depDate, ym));
+      const details = {};
+      approved.forEach(b => { details[b.daName] = (details[b.daName] || 0) + Number(b.totalAmount || 0); });
+      const grandTotal = Object.values(details).reduce((a, b) => a + b, 0);
+      const reportId = genTopSheetSerial(ym);
+      const [y, m] = ym.split('-');
+      const rec = { reportId, month: ym, monthLabel: monthLabel(ym), generatedAt: Date.now(), generatedBy: state.currentUser.name, sales, costPercent: sales > 0 ? (grandTotal / sales) * 100 : 0, details, grandTotal };
+      await db.ref(`TopSheets/${y}/${m}/${reportId}`).set(rec);
+      toast(`Generated ${reportId}`);
+    }
+
+    function viewUsers() {
+      const rows = Object.entries(state.users).map(([k, u]) => `<tr>
+        <td>${esc(u.userId || k)}</td><td><strong>${esc(u.name)}</strong></td><td>${esc(u.depot || 'Kushtia')}</td>
+        <td><span class="pill pill-indigo">${esc((u.role || 'user').toUpperCase())}</span></td>
+        <td><span class="pill ${u.isActive !== false ? 'pill-green' : 'pill-red'}">${u.isActive !== false ? 'Active' : 'Disabled'}</span></td>
+        <td><button class="btn btn-outline btn-sm" onclick="toggleUserActive('${esc(k)}', ${u.isActive === false})">${u.isActive === false ? 'Activate' : 'Disable'}</button></td>
+      </tr>`).join('');
+      return `<div class="card">
+        <h3>Create User Account</h3>
+        <div class="grid">
+          <div><label>User ID *</label><input id="uId" placeholder="DA-002" /></div>
+          <div><label>Full Name *</label><input id="uName" /></div>
+          <div><label>Phone</label><input id="uPhone" /></div>
+          <div><label>Depot</label><input id="uDepot" value="Kushtia" /></div>
+          <div><label>Role</label><select id="uRole"><option value="user">DA (user)</option><option value="admin">DIC (admin)</option><option value="superadmin">RSM (superadmin)</option></select></div>
+          <div><label>Password *</label><input id="uPass" type="password" /></div>
+        </div>
+        <button class="btn btn-teal" onclick="createUser()">Create User</button>
+      </div>
+      <div class="card"><h3>User Directory</h3><div class="table-wrap"><table><thead><tr><th>ID</th><th>Name</th><th>Depot</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+    }
+    async function createUser() {
+      const uid = document.getElementById('uId').value.trim();
+      const name = document.getElementById('uName').value.trim();
+      const pass = document.getElementById('uPass').value;
+      if (!uid || !name || pass.length < 4) { toast('Fill ID, Name, and Password', true); return; }
+      const key = sanitizeKey(uid);
+      await db.ref('Users/' + key).set({
+        userId: uid, name, phone: document.getElementById('uPhone').value.trim(),
+        depot: document.getElementById('uDepot').value.trim() || 'Kushtia',
+        username: uid, role: document.getElementById('uRole').value,
+        isActive: true, passwordHash: await sha256Hex(pass),
+      });
+      toast('User created');
+    }
+    async function toggleUserActive(k, active) { await db.ref('Users/' + k).update({ isActive: active }); toast(active ? 'User activated' : 'User deactivated'); }
+
+    function viewSettings() {
+      return `<div class="card">
+        <h3>Export Full Database Backup (JSON)</h3>
+        <p style="font-size:13px;color:#64748B;margin-bottom:10px;">Downloads Delivery Bills, IOUs, Top Sheets, Users, and Office Bills from <strong class="mono">bill-managment-system-9eb4b</strong>.</p>
+        <button class="btn btn-success" onclick="exportAllJson()">Download Backup JSON</button>
+      </div>
+      <div class="card">
+        <h3>Restore Backup (JSON)</h3>
+        <input type="file" accept=".json" onchange="restoreJson(this.files[0])" />
+      </div>`;
+    }
+    async function exportAllJson() {
+      const nodes = ['Bills','IOU_List','TopSheets','lunchBills','cleanBills','dinnerBills','hsabBills'];
+      const payload = { exportedAt: new Date().toISOString(), project: FIREBASE_CONFIG.projectId, data: {} };
+      for (const n of nodes) { payload.data[n] = (await db.ref(n).once('value')).val() || {}; }
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `monico-backup-${todayIso()}.json`; a.click();
+      toast('Backup downloaded');
+    }
+    async function restoreJson(file) {
+      if (!file) return;
+      try {
+        const obj = JSON.parse(await file.text());
+        const d = obj.data || obj;
+        for (const k of Object.keys(d)) { if (['Bills','IOU_List','TopSheets','lunchBills','cleanBills','dinnerBills','hsabBills'].includes(k)) await db.ref(k).update(d[k]); }
+        toast('Backup restored successfully');
+      } catch (e) { toast('Invalid JSON: ' + e.message, true); }
+    }
+
+    // ---- Office Bills Views ----
+    function viewOfficeDashboard() {
+      const lt = state.lunchBills.reduce((s, b) => s + Number(b.amount || 0), 0);
+      const ct = state.cleanBills.reduce((s, b) => s + Number(b.amount || 0), 0);
+      const dt = state.dinnerBills.reduce((s, b) => s + Number(b.total || 0), 0);
+      const ht = state.hsabBills.reduce((s, b) => s + Number(b.total || 0), 0);
+      return `<div class="kpi-grid">
+        <div class="kpi" style="border-left-color:#0D9488;cursor:pointer;" onclick="goTab('office_lunch')"><div class="lbl">Lunch Bills (${state.lunchBills.length})</div><div class="val">৳${money(lt)}</div></div>
+        <div class="kpi" style="border-left-color:#4F46E5;cursor:pointer;" onclick="goTab('office_cleaning')"><div class="lbl">Cleaning Bills (${state.cleanBills.length})</div><div class="val">৳${money(ct)}</div></div>
+        <div class="kpi" style="border-left-color:#D97706;cursor:pointer;" onclick="goTab('office_dinner')"><div class="lbl">Dinner Bills (${state.dinnerBills.length})</div><div class="val">৳${money(dt)}</div></div>
+        <div class="kpi" style="border-left-color:#0891B2;cursor:pointer;" onclick="goTab('office_hsab')"><div class="lbl">Holiday Duty (${state.hsabBills.length})</div><div class="val">৳${money(ht)}</div></div>
+      </div>
+      <div class="card"><h3>Total Office Spend: <span class="mono">৳${money(lt+ct+dt+ht)}</span></h3><p style="font-size:13px;color:#64748B;">Synced live with Android app via Firebase <span class="mono">bill-managment-system-9eb4b</span>.</p></div>`;
+    }
+
+    function viewOfficeLunch() {
+      const ym = state.globalMonth || todayIso().slice(0, 7);
+      const yr = Number(ym.split('-')[0]);
+      const { total, fri } = daysAndFridays(ym);
+      const hols = (state.holidays[yr] || []).filter(h => h.date.startsWith(ym + '-'));
+      const nonFri = hols.filter(h => !isFriday(h.date)).length;
+      const opts = staffList().map(n => `<option>${esc(n)}</option>`).join('');
+      return `<div class="card">
+        <h3>Lunch Bill — ${esc(monthFullShort(ym))}</h3>
+        <div class="grid">
+          <div><label>Employee</label><select id="lnName">${opts}</select></div>
+          <div><label>Bill Month</label><input id="lnMonth" type="month" value="${esc(ym)}" onchange="state.globalMonth=this.value;ensureHolidays(Number(this.value.split('-')[0])).then(render);" /></div>
+          <div><label>Bill Date</label><input id="lnDate" type="date" value="${todayIso()}" /></div>
+          <div><label>Total Days</label><input id="lnDays" readonly value="${total}" /></div>
+          <div><label>Fridays</label><input id="lnFri" readonly value="${fri}" /></div>
+          <div><label>Govt Holiday (Non-Fri)</label><input id="lnGovt" readonly value="${nonFri}" /></div>
+          <div><label>Others</label><input id="lnOther" type="number" value="0" /></div>
+          <div><label>Leave</label><input id="lnLeave" type="number" value="0" /></div>
+          <div><label>Rate (Tk)</label><input id="lnRate" type="number" value="60" /></div>
+          <div><label>Remarks</label><input id="lnRem" /></div>
+        </div>
+        <div style="margin:6px 0;">${hols.map(h => `<span class="holiday-chip ${isFriday(h.date)?'fri':''}">${esc(h.date.slice(8))}: ${esc(h.name)}</span>`).join('')}</div>
+        <button class="btn btn-teal" onclick="saveLunch()">Save Lunch Bill</button>
+      </div>
+      <div class="card"><h3>Saved Lunch Bills (${state.lunchBills.length})</h3>
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Month</th><th>Working</th><th class="r">Amount</th><th>Actions</th></tr></thead><tbody>
+        ${state.lunchBills.map(b => `<tr><td>${esc(b.name)}</td><td>${esc(b.month)}</td><td class="c">${esc(b.working)}</td><td class="r mono">৳${money(b.amount)}</td>
+          <td><button class="btn btn-primary btn-sm" onclick="printOffice('lunch','${esc(b.id)}')">Print</button> <button class="btn btn-danger btn-sm" onclick="delOffice('lunchBills','${esc(b.id)}')">Del</button></td></tr>`).join('')}
+        </tbody></table></div></div>`;
+    }
+    async function saveLunch() {
+      const ym = document.getElementById('lnMonth').value;
+      const total = Number(document.getElementById('lnDays').value || 0);
+      const fri = Number(document.getElementById('lnFri').value || 0);
+      const govt = Number(document.getElementById('lnGovt').value || 0);
+      const oth = Number(document.getElementById('lnOther').value || 0);
+      const lv = Number(document.getElementById('lnLeave').value || 0);
+      const rate = Number(document.getElementById('lnRate').value || 60);
+      const working = Math.max(0, total - fri - govt - oth - lv);
+      await db.ref('lunchBills').push({
+        name: document.getElementById('lnName').value, month: monthFullShort(ym), date: document.getElementById('lnDate').value,
+        totalDays: total, friday: fri, govtHoliday: govt, othersHoliday: oth, leave: lv, working, rate, amount: working * rate,
+        remarks: document.getElementById('lnRem').value.trim(), timestamp: Date.now()
+      });
+      toast('Lunch bill saved');
+    }
+
+    function viewOfficeCleaning() {
+      const bn = genCleaningSerial(todayIso());
+      const opts = staffList().map(n => `<option>${esc(n)}</option>`).join('');
+      return `<div class="card">
+        <h3>Office Cleaning Bill — <span class="pill pill-indigo mono">${esc(bn)}</span></h3>
+        <div class="grid">
+          <div><label>Employee</label><select id="clName">${opts}</select></div>
+          <div><label>Designation</label><select id="clDes"><option>Depot In-charge</option><option>SR</option><option>DSR</option></select></div>
+          <div><label>Bill Date</label><input id="clDate" type="date" value="${todayIso()}" /></div>
+          <div><label>Amount (Tk)</label><input id="clAmt" type="number" value="1000" /></div>
+          <div><label>Remarks</label><input id="clRem" /></div>
+        </div>
+        <button class="btn btn-primary" onclick="saveCleaning()">Save Cleaning Bill</button>
+      </div>
+      <div class="card"><h3>Saved Cleaning Bills (${state.cleanBills.length})</h3>
+        <div class="table-wrap"><table><thead><tr><th>Bill No</th><th>Name</th><th>Month</th><th class="r">Amount</th><th>Actions</th></tr></thead><tbody>
+        ${state.cleanBills.map(b => `<tr><td class="mono">${esc(b.billNo)}</td><td>${esc(b.name)}</td><td>${esc(b.month)}</td><td class="r mono">৳${money(b.amount)}</td>
+          <td><button class="btn btn-primary btn-sm" onclick="printOffice('clean','${esc(b.id)}')">Print</button> <button class="btn btn-danger btn-sm" onclick="delOffice('cleanBills','${esc(b.id)}')">Del</button></td></tr>`).join('')}
+        </tbody></table></div></div>`;
+    }
+    async function saveCleaning() {
+      const date = document.getElementById('clDate').value || todayIso();
+      const bn = genCleaningSerial(date);
+      await db.ref('cleanBills').push({
+        billNo: bn, name: document.getElementById('clName').value, designation: document.getElementById('clDes').value,
+        date, month: monthFullShort(date.slice(0,7)), amount: Number(document.getElementById('clAmt').value || 0),
+        remarks: document.getElementById('clRem').value.trim(), timestamp: Date.now()
+      });
+      toast('Saved ' + bn);
+    }
+
+    function viewOfficeDinner() {
+      const opts = staffList().map(n => `<option>${esc(n)}</option>`).join('');
+      return `<div class="card">
+        <h3>Dinner Bill</h3>
+        <div class="grid">
+          <div><label>Employee</label><select id="dnName">${opts}</select></div>
+          <div><label>Date</label><input id="dnDate" type="date" value="${todayIso()}" /></div>
+          <div><label>Location</label><input id="dnLoc" value="Kushtia" /></div>
+          <div><label>Purpose</label><input id="dnPur" /></div>
+          <div><label>Persons</label><input id="dnPer" type="number" value="1" /></div>
+          <div><label>Cost / Person</label><input id="dnCost" type="number" value="0" /></div>
+          <div><label>Remarks</label><input id="dnRem" /></div>
+        </div>
+        <button class="btn btn-warn" onclick="saveDinner()">Save Dinner Bill</button>
+      </div>
+      <div class="card"><h3>Saved Dinner Bills (${state.dinnerBills.length})</h3>
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Date</th><th>Location</th><th>Persons</th><th class="r">Total</th><th>Actions</th></tr></thead><tbody>
+        ${state.dinnerBills.map(b => `<tr><td>${esc(b.name)}</td><td>${esc(b.date)}</td><td>${esc(b.location)}</td><td class="c">${esc(b.persons)}</td><td class="r mono">৳${money(b.total)}</td>
+          <td><button class="btn btn-primary btn-sm" onclick="printOffice('dinner','${esc(b.id)}')">Print</button> <button class="btn btn-danger btn-sm" onclick="delOffice('dinnerBills','${esc(b.id)}')">Del</button></td></tr>`).join('')}
+        </tbody></table></div></div>`;
+    }
+    async function saveDinner() {
+      const persons = Number(document.getElementById('dnPer').value || 0);
+      const cost = Number(document.getElementById('dnCost').value || 0);
+      await db.ref('dinnerBills').push({
+        name: document.getElementById('dnName').value, date: document.getElementById('dnDate').value,
+        location: document.getElementById('dnLoc').value.trim(), purpose: document.getElementById('dnPur').value.trim(),
+        persons, cost, total: persons * cost, remarks: document.getElementById('dnRem').value.trim(), timestamp: Date.now()
+      });
+      toast('Dinner bill saved');
+    }
+
+    function viewOfficeHsab() {
+      const bn = genHsabSerial(todayIso());
+      const opts = staffList().map(n => `<option>${esc(n)}</option>`).join('');
+      return `<div class="card">
+        <h3>Holiday Duty Allowance (HSAB) — <span class="pill pill-cyan mono">${esc(bn)}</span></h3>
+        <div class="grid">
+          <div><label>Employee</label><select id="hsName">${opts}</select></div>
+          <div><label>Designation</label><select id="hsDes" onchange="document.getElementById('hsRate').value=this.value==='DIC'?350:this.value==='ADIC'?250:0"><option>DIC</option><option>ADIC</option><option>Other</option></select></div>
+          <div><label>Bill Date</label><input id="hsDate" type="date" value="${todayIso()}" /></div>
+          <div><label>Holiday Date</label><input id="hsHDate" type="date" value="${todayIso()}" /></div>
+          <div><label>Holiday Name</label><input id="hsHName" value="${isFriday(todayIso())?'Weekly Holiday (Friday)':''}" /></div>
+          <div><label>Working History</label><input id="hsHist" /></div>
+          <div><label>Daily Allow.</label><input id="hsRate" type="number" value="350" /></div>
+          <div><label>Days</label><input id="hsDays" type="number" value="1" /></div>
+        </div>
+        <button class="btn btn-teal" onclick="saveHsab()">Save HSAB Bill</button>
+      </div>
+      <div class="card"><h3>Saved HSAB Bills (${state.hsabBills.length})</h3>
+        <div class="table-wrap"><table><thead><tr><th>Bill No</th><th>Name</th><th>Designation</th><th>Month</th><th class="r">Total</th><th>Actions</th></tr></thead><tbody>
+        ${state.hsabBills.map(b => `<tr><td class="mono">${esc(b.billNo)}</td><td>${esc(b.name)}</td><td>${esc(b.designation)}</td><td>${esc(b.month)}</td><td class="r mono">৳${money(b.total)}</td>
+          <td><button class="btn btn-primary btn-sm" onclick="printOffice('hsab','${esc(b.id)}')">Print</button> <button class="btn btn-danger btn-sm" onclick="delOffice('hsabBills','${esc(b.id)}')">Del</button></td></tr>`).join('')}
+        </tbody></table></div></div>`;
+    }
+    async function saveHsab() {
+      const date = document.getElementById('hsDate').value || todayIso();
+      const rate = Number(document.getElementById('hsRate').value || 0);
+      const days = Number(document.getElementById('hsDays').value || 1);
+      const bn = genHsabSerial(date);
+      await db.ref('hsabBills').push({
+        billNo: bn, name: document.getElementById('hsName').value, designation: document.getElementById('hsDes').value,
+        department: 'Distribution', date, month: monthFullShort(date.slice(0,7)),
+        rows: [{ date: document.getElementById('hsHDate').value, holidayName: document.getElementById('hsHName').value, history: document.getElementById('hsHist').value, rate, days, total: rate * days }],
+        total: rate * days, timestamp: Date.now()
+      });
+      toast('Saved ' + bn);
+    }
+    async function delOffice(node, id) { if (confirm('Delete this voucher?')) { await db.ref(`${node}/${id}`).remove(); toast('Deleted'); } }
+
+    // ---- Safe Escaped Print Window ----
+    function openPrintDoc(title, bodyHtml, landscape = false) {
+      const w = window.open('', '_blank', 'width=900,height=700');
+      if (!w) { toast('Popup blocked; allow popups to print', true); return; }
+      w.document.open();
+      w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
+        <style>body{font-family:Arial,sans-serif;font-size:12px;margin:14px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #000;padding:5px}th{background:#f0f0f0}.c{text-align:center}.r{text-align:right}.hdr{text-align:center;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px}.sig{display:flex;justify-content:space-between;margin-top:60px;font-weight:bold;text-align:center}.sig div{width:23%;border-top:1px solid #000;padding-top:4px}@page{size:A4 ${landscape?'landscape':'portrait'};margin:8mm}</style>
+        </head><body>${bodyHtml}<script>setTimeout(()=>window.print(),300);<\/script></body></html>`);
+      w.document.close();
+    }
+    function printDelivery(id) {
+      const b = state.bills.find(x => x.id === id); if (!b) return;
+      const rows = (b.expenses || []).map(e => `<tr><td>${esc(e.date)}</td><td>${esc(e.from)}</td><td>${esc(e.to)}</td><td>${esc(e.mode)}</td><td class="r">${money(e.amount)}</td><td class="r">${money(e.da)}</td><td class="r">${money(e.deduction)}</td><td class="r"><strong>${money((e.amount||0)+(e.da||0)-(e.deduction||0))}</strong></td></tr>`).join('');
+      openPrintDoc('DeliveryBill', `<div class="hdr"><h2>MONICO PHARMA LTD</h2><h4>Delivery Expense Bill — ${esc(b.depot)} Depot</h4><small>${ADDRESS}</small></div>
+        <table><tr><td><b>DA:</b> ${esc(b.daName)}</td><td><b>Route:</b> ${esc(b.route)}</td><td><b>Date:</b> ${esc(b.submitDate||b.depDate)}</td></tr>
+        <tr><td><b>TP Sales:</b> ${money(b.invoiceVal)}</td><td><b>Return:</b> ${money(b.returnVal)}</td><td><b>Summary:</b> ${esc(b.summaryNo)}</td></tr></table>
+        <table><thead><tr><th>Date</th><th>From</th><th>To</th><th>Mode</th><th class="r">Amount</th><th class="r">DA</th><th class="r">Ded.</th><th class="r">Net</th></tr></thead><tbody>${rows}</tbody>
+        <tfoot><tr><th colspan="7" class="r">Grand Total</th><th class="r">${money(b.totalAmount)}</th></tr></tfoot></table>
+        <p style="margin-top:8px;"><b>In Words:</b> ${esc(takaWords(b.totalAmount))}</p>
+        <div class="sig"><div>${esc(b.daName)}<br>Prepared By</div><div>${esc(b.checkedBy||'')}<br>Checked By DIC</div><div>${esc(b.recheckedBy||'')}<br>Rechecked RSM</div><div>Approved By</div></div>`);
+    }
+    function printBatchDelivery() {
+      const list = state.bills.filter(b => b.status === 'green' && inMonth(b.submitDate || b.depDate, state.globalMonth)).slice(0, 10);
+      const html = list.map(b => `<div style="page-break-after:always;"><h2>MONICO PHARMA LTD — ${esc(b.daName)}</h2><p>Date: ${esc(b.submitDate)} | Route: ${esc(b.route)} | Net: ৳${money(b.totalAmount)}</p><p><b>In Words:</b> ${esc(takaWords(b.totalAmount))}</p></div>`).join('');
+      openPrintDoc('BatchBills', html);
+    }
+    function printTopSheet(reportId) {
+      const r = state.topSheets.find(x => x.reportId === reportId); if (!r) return;
+      const rows = Object.entries(r.details || {}).sort().map(([da, amt], i) => `<tr><td class="c">${i+1}</td><td>${esc(da)}</td><td class="r">${money(amt)}</td></tr>`).join('');
+      openPrintDoc(r.reportId, `<div class="hdr"><h2>MONICO PHARMA LTD</h2><h4>Month Wise Top Sheet — ${esc(r.monthLabel)}</h4></div>
+        <p><b>Report ID:</b> ${esc(r.reportId)} | <b>Sales:</b> ৳${money(r.sales)} | <b>Cost %:</b> ${Number(r.costPercent||0).toFixed(2)}%</p>
+        <table><thead><tr><th>Sl</th><th>DA Name</th><th class="r">Net Amount (Tk)</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="2" class="r">TOTAL</th><th class="r">${money(r.grandTotal)}</th></tr></tfoot></table>
+        <div class="sig"><div>Prepared By DIC</div><div>Rechecked RSM</div><div>Approved Accounts</div></div>`);
+    }
+    function printOffice(type, id) {
+      if (type === 'lunch') {
+        const b = state.lunchBills.find(x => x.id === id); if (!b) return;
+        openPrintDoc('LunchBill', `<div class="hdr"><h2>Lunch Bill — Kushtia Depot</h2><small>${ADDRESS}</small></div>
+          <table><tr><td><b>Name</b></td><td>${esc(b.name)}</td><td><b>Month</b></td><td>${esc(b.month)}</td></tr></table>
+          <table><tr><th>Total Days</th><th>Fridays</th><th>Govt Hol.</th><th>Working</th><th>Rate</th><th>Amount</th></tr>
+          <tr class="c"><td>${esc(b.totalDays)}</td><td>${esc(b.friday)}</td><td>${esc(b.govtHoliday)}</td><td><b>${esc(b.working)}</b></td><td>${esc(b.rate)}</td><td><b>${money(b.amount)}</b></td></tr></table>
+          <p><b>In Words:</b> ${esc(takaWords(b.amount))}</p><div class="sig"><div>Prepared By</div><div>Checked RSM</div><div>Approved By</div></div>`, true);
+      } else if (type === 'clean') {
+        const b = state.cleanBills.find(x => x.id === id); if (!b) return;
+        openPrintDoc('CleaningBill', `<div class="hdr"><h2>Monico Pharma Ltd</h2><h3>Office Cleaning Bill (${esc(b.billNo)})</h3></div>
+          <p><b>Name:</b> ${esc(b.name)} | <b>Designation:</b> ${esc(b.designation)} | <b>Month:</b> ${esc(b.month)}</p>
+          <table><tr><th>Particular</th><th class="r">Amount (Tk)</th><th>Remarks</th></tr><tr><td>Office Cleaning Bill</td><td class="r">${money(b.amount)}</td><td>${esc(b.remarks)}</td></tr></table>
+          <p><b>In Words:</b> ${esc(takaWords(b.amount))}</p><div class="sig"><div>Prepared By</div><div>Checked RSM</div><div>Approved By</div></div>`);
+      } else if (type === 'dinner') {
+        const b = state.dinnerBills.find(x => x.id === id); if (!b) return;
+        openPrintDoc('DinnerBill', `<div class="hdr"><h2>Dinner Bill — Kushtia Depot</h2><small>${ADDRESS}</small></div>
+          <p><b>Name:</b> ${esc(b.name)} | <b>Date:</b> ${esc(b.date)} | <b>Location:</b> ${esc(b.location)}</p>
+          <table><tr><th>Persons</th><th>Cost/Person</th><th class="r">Total</th></tr><tr class="c"><td>${esc(b.persons)}</td><td>${money(b.cost)}</td><td class="r"><b>${money(b.total)}</b></td></tr></table>
+          <p><b>In Words:</b> ${esc(takaWords(b.total))}</p><div class="sig"><div>Prepared By</div><div>Checked RSM</div><div>Approved By</div></div>`);
+      } else if (type === 'hsab') {
+        const b = state.hsabBills.find(x => x.id === id); if (!b) return;
+        const rows = (b.rows || []).map((r, i) => `<tr><td class="c">${i+1}</td><td>${esc(r.date)}</td><td>${esc(r.holidayName)}</td><td>${esc(r.history)}</td><td class="c">${money(r.rate)}</td><td class="c">${esc(r.days)}</td><td class="r"><b>${money(r.total)}</b></td></tr>`).join('');
+        openPrintDoc('HSAB', `<div class="hdr"><h2>MONICO PHARMA LTD</h2><h4>Holiday Duty Allowance Bill (${esc(b.billNo)})</h4></div>
+          <p><b>Name:</b> ${esc(b.name)} | <b>Designation:</b> ${esc(b.designation)} | <b>Month:</b> ${esc(b.month)}</p>
+          <table><thead><tr><th>SL</th><th>Date</th><th>Holiday</th><th>History</th><th>Rate</th><th>Days</th><th class="r">Total</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="6" class="r">Grand Total</th><th class="r">${money(b.total)}</th></tr></tfoot></table>
+          <p><b>In Words:</b> ${esc(takaWords(b.total))}</p><div class="sig"><div>Prepared By</div><div>Checked By</div><div>Approved By</div><div>Payment By</div></div>`);
+      }
+    }
+
+    function showModal(title, html) {
+      document.getElementById('modalRoot').innerHTML = `<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal">
+        <div class="toolbar"><h3>${esc(title)}</h3><button class="btn btn-outline btn-sm" onclick="closeModal()">Close</button></div>${html}
+      </div></div>`;
+    }
+    function closeModal() { document.getElementById('modalRoot').innerHTML = ''; }
+
+    restoreSession();
+  </script>
+</body>
+</html>

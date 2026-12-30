@@ -1,0 +1,6 @@
+{
+  "name": "Monico Bills",
+  "description": "Unified role-based Delivery, IOU, and Office Bill Management Suite for Monico Pharma with Firebase Realtime Database sync, PDF printing, desktop EXE wrapper, and GitHub Actions CI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
