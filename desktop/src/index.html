@@ -279,7 +279,7 @@
     } catch {}
     const RTDB_URL = FIREBASE_CONFIG.databaseURL.replace(/\/$/, '');
 
-    const ADDRESS = '0004-01, Dr Anowarul Korim Sarok, Kanabiler More, Jugiya, Kushtia-7000';
+    const ADDRESS = '04-01, Dr Anowarul Korim Sarok, Kanabiler More, Jugiya, Kushtia-7000';
     const DEFAULT_STAFF = ['Md Sajjad Ahmed', 'Md Shihab Hasan'];
     const PASS_SALT = 'monico_bms_v2';
 
@@ -303,6 +303,7 @@
       editingDinner: null,
       editingHsab: null,
       lookupUser: null,
+      summaryDa: '',
     };
 
     // ---- Security & Formatting Helpers ----
@@ -318,6 +319,24 @@
       try { const p = new URL(u); return p.protocol === 'https:' || p.protocol === 'http:'; } catch { return false; }
     }
     function sanitizeKey(k) { return String(k || '').replace(/[.#$[\]/]/g, '_'); }
+    function fmtDateDMY(ds) {
+      const s = String(ds || '').trim();
+      if (!s) return '';
+      if (/^\d{2}-\d{2}-\d{4}$/.test(s)) return s;
+      const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+      return s;
+    }
+    function fmtBillNum(n) {
+      const num = Number(n || 0);
+      if (!isFinite(num)) return '0';
+      return Number.isInteger(num) ? String(num) : num.toFixed(2).replace(/\.?0+$/, '');
+    }
+    function normalizeExpenses(exp) {
+      if (!exp) return [];
+      const arr = Array.isArray(exp) ? exp : Object.values(exp);
+      return arr.filter(e => e && typeof e === 'object' && (e.date || e.from || e.to || Number(e.amount) || Number(e.da)));
+    }
     function newId(prefix = '') { return (prefix ? prefix + '_' : '') + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
     function money(n) { return Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
     function whole(n) { return Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 }); }
@@ -1206,7 +1225,10 @@
         <button class="btn btn-teal" onclick="saveIou()">Save IOU</button>
       </div>
       <div class="card">
-        <h3>IOU Register (${list.length})</h3>
+        <div class="toolbar">
+          <h3>IOU Register (${list.length})</h3>
+          ${list.length ? `<button class="btn btn-primary btn-sm no-print" onclick="printIouRegister()">Print IOU Register</button>` : ''}
+        </div>
         <div class="table-wrap"><table>
           <thead><tr><th>Date</th><th>DA</th><th>Type</th><th>Territory</th><th class="r">Sales</th><th class="r">Taka</th><th>Status</th><th></th></tr></thead>
           <tbody>
@@ -1244,21 +1266,61 @@
       toast('IOU deleted');
     }
 
+    function getSummaryRowsForDa(daName) {
+      const rows = state.bills
+        .filter(b => b.status === 'green' && (!daName || b.daName === daName) && inMonth(b.submitDate || b.depDate, state.globalMonth))
+        .sort((a, b) => String(a.submitDate || a.depDate || '').localeCompare(String(b.submitDate || b.depDate || '')));
+      return rows.map((b, i) => {
+        const netSales = Number(b.soldVal != null && b.soldVal !== '' ? b.soldVal : (Number(b.invoiceVal || 0) - Number(b.returnVal || 0)));
+        const netAmount = Number(b.totalAmount || 0);
+        const sumDA = normalizeExpenses(b.expenses).reduce((s, e) => s + Number(e.da || 0), 0);
+        const takaVal = netAmount - sumDA;
+        const costPct = netSales > 0 ? (netAmount / netSales) * 100 : 0;
+        return { sl: i + 1, date: fmtDateDMY(b.submitDate || b.depDate), territory: b.route || 'N/A', type: 'Delivery', sales: netSales, taka: takaVal, da: sumDA, net: netAmount, cost: costPct };
+      });
+    }
     function viewSummary() {
       const approved = state.bills.filter(b => b.status === 'green' && inMonth(b.submitDate || b.depDate, state.globalMonth));
+      const daNames = Array.from(new Set(approved.map(b => b.daName).filter(Boolean))).sort();
+      const selectedDa = state.summaryDa && daNames.includes(state.summaryDa) ? state.summaryDa : '';
       const agg = {};
       approved.forEach(b => { agg[b.daName] = (agg[b.daName] || 0) + Number(b.totalAmount || 0); });
       const total = Object.values(agg).reduce((a, b) => a + b, 0);
+      const detailRows = selectedDa ? getSummaryRowsForDa(selectedDa) : [];
+      const tS = detailRows.reduce((s, r) => s + r.sales, 0);
+      const tTk = detailRows.reduce((s, r) => s + r.taka, 0);
+      const tDa = detailRows.reduce((s, r) => s + r.da, 0);
+      const tN = detailRows.reduce((s, r) => s + r.net, 0);
+      const tCp = tS > 0 ? (tN / tS) * 100 : 0;
       return `${monthFilterHtml()}
       <div class="card">
-        <h3>Approved Bill Summary — ${esc(monthLabel(state.globalMonth))}</h3>
-        <div class="table-wrap"><table>
-          <thead><tr><th>#</th><th>Delivery Assistant</th><th class="r">Approved Total (Tk)</th></tr></thead>
-          <tbody>
-            ${Object.entries(agg).sort().map(([da, amt], i) => `<tr><td>${i+1}</td><td>${esc(da)}</td><td class="r mono"><strong>৳${money(amt)}</strong></td></tr>`).join('') || '<tr><td colspan="3" class="c">No approved bills</td></tr>'}
-            <tr style="background:#F8FAFC;font-weight:700;"><td colspan="2" class="r">GRAND TOTAL</td><td class="r mono">৳${money(total)}</td></tr>
-          </tbody>
-        </table></div>
+        <div class="toolbar">
+          <h3>Travels Allowance Bill Summary — ${esc(monthLabel(state.globalMonth))}</h3>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <select style="width:220px;" onchange="state.summaryDa=this.value;render();">
+              <option value="">All DAs (Overview)</option>
+              ${daNames.map(n => `<option value="${esc(n)}" ${selectedDa === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+            </select>
+            ${selectedDa && detailRows.length ? `<button class="btn btn-primary btn-sm no-print" onclick="printBillSummary('${esc(selectedDa)}')">Print Summary</button>` : ''}
+          </div>
+        </div>
+        ${selectedDa ? `
+          <div class="table-wrap"><table>
+            <thead><tr><th class="c">Sl</th><th>Date</th><th>Territory</th><th>Type</th><th class="r">TP Sales</th><th class="r">Taka</th><th class="r">DA</th><th class="r">Net Amount</th><th class="r">Cost %</th></tr></thead>
+            <tbody>
+              ${detailRows.map(r => `<tr><td class="c">${r.sl}</td><td>${esc(r.date)}</td><td>${esc(r.territory)}</td><td>${esc(r.type)}</td><td class="r mono">${r.sales.toFixed(2)}</td><td class="r mono">${r.taka.toFixed(2)}</td><td class="r mono">${r.da.toFixed(2)}</td><td class="r mono"><strong>${r.net.toFixed(2)}</strong></td><td class="r mono">${r.cost.toFixed(2)}%</td></tr>`).join('')}
+              <tr style="background:#F8FAFC;font-weight:700;"><td colspan="4" class="r">Grand Total:</td><td class="r mono">${tS.toFixed(2)}</td><td class="r mono">${tTk.toFixed(2)}</td><td class="r mono">${tDa.toFixed(2)}</td><td class="r mono">${tN.toFixed(2)}</td><td class="r mono">${tCp.toFixed(2)}%</td></tr>
+            </tbody>
+          </table></div>
+        ` : `
+          <div class="table-wrap"><table>
+            <thead><tr><th>#</th><th>Delivery Assistant</th><th class="r">Approved Total (Tk)</th><th class="c no-print">Print</th></tr></thead>
+            <tbody>
+              ${Object.entries(agg).sort().map(([da, amt], i) => `<tr><td>${i+1}</td><td>${esc(da)}</td><td class="r mono"><strong>৳${money(amt)}</strong></td><td class="c no-print"><button class="btn btn-primary btn-sm" onclick="printBillSummary('${esc(da)}')">Print Summary</button></td></tr>`).join('') || '<tr><td colspan="4" class="c">No approved bills</td></tr>'}
+              <tr style="background:#F8FAFC;font-weight:700;"><td colspan="2" class="r">GRAND TOTAL</td><td class="r mono">৳${money(total)}</td><td class="no-print"></td></tr>
+            </tbody>
+          </table></div>
+        `}
       </div>`;
     }
 
@@ -1572,8 +1634,8 @@
     }
     async function delOffice(node, id) { if (confirm('Delete this voucher?')) { await db.ref(`${node}/${id}`).remove(); toast('Deleted'); } }
 
-    // ---- Safe Electron-Compatible A4 Print via Hidden Off-Screen Iframe ----
-    function openPrintDoc(title, bodyHtml, landscape = false) {
+    // ---- Safe Electron-Compatible A4 Print via Hidden Off-Screen Iframe (Exact Reference Formats) ----
+    function openPrintDoc(title, bodyHtml, landscape = false, extraCss = '', showPageNum = true) {
       const oldFrame = document.getElementById('printFrame');
       if (oldFrame) oldFrame.remove();
       const frame = document.createElement('iframe');
@@ -1600,20 +1662,33 @@
       doc.open();
       doc.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
         <style>
-          *{box-sizing:border-box}
-          body{font-family:Arial,sans-serif;font-size:12px;margin:14px;color:#000;background:#fff}
-          table{width:100%;border-collapse:collapse;margin-top:8px}
-          th,td{border:1px solid #000;padding:5px}
-          th{background:#f0f0f0}
-          .c{text-align:center}.r{text-align:right}
-          .hdr{text-align:center;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:8px}
+          *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+          body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;font-size:13px;margin:0;padding:10px 14px 26px;color:#000;background:#fff}
+          h2,h3,h4,h5,h6{margin:0;color:#000}
+          table{width:100%;border-collapse:collapse}
+          th,td{border:1px solid #000;padding:2px 4px;font-size:13px;line-height:1.25}
+          thead{display:table-header-group}
+          tfoot{display:table-footer-group}
+          .c{text-align:center}.r{text-align:right}.l{text-align:left}
+          .cut-text{text-decoration:line-through;color:red}
+          .hdr{text-align:center;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:10px}
+          .hdr h2{letter-spacing:2px;font-size:20px}
+          .hdr h4{font-size:15px;margin-top:2px}
+          .hdr h5{font-size:13px;margin-top:1px}
+          .hdr h6{font-size:11px;font-weight:600;margin-top:2px}
+          .sign-row td{height:120px;vertical-align:bottom;font-weight:bold;text-align:center}
+          .sign-row-lg td{height:130px;vertical-align:bottom;text-align:center}
           .sig{display:flex;justify-content:space-between;margin-top:60px;font-weight:bold;text-align:center}
           .sig div{width:23%;border-top:1px solid #000;padding-top:4px}
-          .print-page{break-after:page;page-break-after:always}
+          .print-page{break-after:page;page-break-after:always;padding:4px 0}
           .print-page:last-child{break-after:auto;page-break-after:auto}
+          .iou-table th,.iou-table td{padding:3px;font-size:11px}
+          #pageFooter{position:fixed;bottom:4px;left:0;width:100%;text-align:center;font-size:12px}
+          #pageFooter:after{content:"PAGE : " counter(page)}
           @page{size:A4 ${landscape ? 'landscape' : 'portrait'};margin:8mm}
+          ${extraCss}
         </style>
-        </head><body>${bodyHtml}</body></html>`);
+        </head><body>${bodyHtml}${showPageNum ? '<div id="pageFooter"></div>' : ''}</body></html>`);
       doc.close();
 
       let printed = false;
@@ -1637,32 +1712,328 @@
       requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(triggerPrint, 180)));
     }
     function buildDeliveryPrintHtml(b) {
-      const rows = (b.expenses || []).map(e => `<tr><td>${esc(e.date)}</td><td>${esc(e.from)}</td><td>${esc(e.to)}</td><td>${esc(e.mode)}</td><td class="r">${money(e.amount)}</td><td class="r">${money(e.da)}</td><td class="r">${money(e.deduction)}</td><td class="r"><strong>${money((e.amount||0)+(e.da||0)-(e.deduction||0))}</strong></td></tr>`).join('');
-      return `<div class="hdr"><h2>MONICO PHARMA LTD</h2><h4>Delivery Expense Bill — ${esc(b.depot || 'Kushtia')} Depot</h4><small>${ADDRESS}</small></div>
-        <table><tr><td><b>DA:</b> ${esc(b.daName)}</td><td><b>Route:</b> ${esc(b.route)}</td><td><b>Date:</b> ${esc(b.submitDate||b.depDate)}</td></tr>
-        <tr><td><b>TP Sales:</b> ${money(b.invoiceVal)}</td><td><b>Return:</b> ${money(b.returnVal)}</td><td><b>Summary:</b> ${esc(b.summaryNo)}</td></tr></table>
-        <table><thead><tr><th>Date</th><th>From</th><th>To</th><th>Mode</th><th class="r">Amount</th><th class="r">DA</th><th class="r">Ded.</th><th class="r">Net</th></tr></thead><tbody>${rows}</tbody>
-        <tfoot><tr><th colspan="7" class="r">Grand Total</th><th class="r">${money(b.totalAmount)}</th></tr></tfoot></table>
-        <p style="margin-top:8px;"><b>In Words:</b> ${esc(takaWords(b.totalAmount))}</p>
-        <div class="sig"><div>${esc(b.daName)}<br>Prepared By</div><div>${esc(b.checkedBy||'')}<br>Checked By DIC</div><div>${esc(b.recheckedBy||'')}<br>Rechecked RSM</div><div>Approved By</div></div>`;
+      const exps = normalizeExpenses(b.expenses);
+      let tAmt = 0, tDa = 0, tTot = 0, tDed = 0, tNet = 0;
+      const rows = exps.map(e => {
+        const amt = Number(e.amount || 0);
+        const da = Number(e.da || 0);
+        const ded = Number(e.deduction || 0);
+        const total = amt + da;
+        const net = total - ded;
+        tAmt += amt; tDa += da; tTot += total; tDed += ded; tNet += net;
+        const tDisp = ded > 0 ? `<span class="cut-text">${fmtBillNum(total)}</span>` : fmtBillNum(total);
+        return `<tr>
+          <td style="padding:2px 4px;text-align:left">${esc(fmtDateDMY(e.date))}</td>
+          <td style="padding:2px 4px;text-align:left">${esc(e.from || '')}</td>
+          <td style="padding:2px 4px;text-align:left">${esc(e.to || '')}</td>
+          <td style="padding:2px 4px;text-align:left">${esc(e.mode || '')}</td>
+          <td style="padding:2px 4px;text-align:right">${fmtBillNum(amt)}</td>
+          <td style="padding:2px 4px;text-align:right">${fmtBillNum(da)}</td>
+          <td style="padding:2px 4px;text-align:right">${tDisp}</td>
+          <td style="padding:2px 4px;text-align:right;color:red">${ded > 0 ? fmtBillNum(ded) : ''}</td>
+          <td style="padding:2px 4px;text-align:right;font-weight:bold">${fmtBillNum(net)}</td>
+        </tr>`;
+      }).join('');
+      const invVal = Number(b.invoiceVal || 0);
+      const retVal = Number(b.returnVal || 0);
+      const soldVal = b.soldVal != null && b.soldVal !== '' ? Number(b.soldVal) : (invVal - retVal);
+      const grandNet = exps.length ? tNet : Number(b.totalAmount || 0);
+      const costPct = invVal > 0 ? ((grandNet / invVal) * 100).toFixed(2) + '%' : '0%';
+      const recheckSign = b.recheckedBy || b.approvedBy || '';
+      return `
+        <div class="hdr">
+          <h2>MONICO PHARMA LTD</h2>
+          <h4>Delivery Expense Bill</h4>
+          <h5>${esc(b.depot || 'Kushtia')} Depot</h5>
+          <h6>${ADDRESS}</h6>
+        </div>
+        <table style="margin-bottom:10px">
+          <tr>
+            <td style="width:33%;padding:3px"><strong>DA:</strong> ${esc(b.daName || '')}</td>
+            <td style="width:33%;text-align:center;padding:3px"><strong>Designation:</strong> Delivery Assistant</td>
+            <td style="width:33%;text-align:right;padding:3px"><strong>Depot:</strong> ${esc(b.depot || 'Kushtia')}</td>
+          </tr>
+          <tr>
+            <td style="padding:3px"><strong>Departure:</strong> ${esc(fmtDateDMY(b.depDate))}</td>
+            <td style="text-align:center;padding:3px"><strong>Return:</strong> ${esc(fmtDateDMY(b.retDate))}</td>
+            <td style="text-align:right;padding:3px"><strong>Bill Date:</strong> ${esc(fmtDateDMY(b.submitDate || b.depDate))}</td>
+          </tr>
+          <tr><td colspan="3" style="padding:3px"><strong>Route:</strong> ${esc(b.route || '')}</td></tr>
+          <tr><td colspan="3" style="padding:3px"><strong>MPO:</strong> ${esc(b.mpo || '')}</td></tr>
+          <tr>
+            <td style="padding:3px"><strong>Summary:</strong> ${esc(b.summaryNo || '')}</td>
+            <td style="text-align:center;padding:3px"><strong>TP Sales:</strong> ${fmtBillNum(invVal)}</td>
+            <td style="text-align:right;padding:3px"><strong>Bundle Qty:</strong> ${fmtBillNum(b.bundleQty || 0)}</td>
+          </tr>
+          <tr>
+            <td style="padding:3px"><strong>Return:</strong> ${fmtBillNum(retVal)}</td>
+            <td style="text-align:center;padding:3px"><strong>Sold:</strong> ${fmtBillNum(soldVal)}</td>
+            <td style="text-align:right;padding:3px"><strong>Invoice Qty:</strong> ${fmtBillNum(b.invoiceQty || 0)}</td>
+          </tr>
+        </table>
+        <table style="margin-bottom:10px">
+          <thead>
+            <tr style="background:#f0f0f0">
+              <th style="padding:2px 4px;text-align:left">Date</th>
+              <th style="padding:2px 4px;text-align:left">From</th>
+              <th style="padding:2px 4px;text-align:left">To</th>
+              <th style="padding:2px 4px;text-align:left">Mode</th>
+              <th style="padding:2px 4px;text-align:right">Amount</th>
+              <th style="padding:2px 4px;text-align:right">DA</th>
+              <th style="padding:2px 4px;text-align:right">Total</th>
+              <th style="padding:2px 4px;text-align:right">Deduction</th>
+              <th style="padding:2px 4px;text-align:right">Net</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+          <tfoot>
+            <tr style="font-weight:bold">
+              <td colspan="4" style="text-align:left;padding:2px 4px">Grand Total</td>
+              <td style="text-align:right;padding:2px 4px">${fmtBillNum(tAmt)}</td>
+              <td style="text-align:right;padding:2px 4px">${fmtBillNum(tDa)}</td>
+              <td style="text-align:right;padding:2px 4px">${fmtBillNum(tTot)}</td>
+              <td style="text-align:right;padding:2px 4px">${fmtBillNum(tDed)}</td>
+              <td style="text-align:right;padding:2px 4px">${fmtBillNum(grandNet)}</td>
+            </tr>
+          </tfoot>
+        </table>
+        <div style="margin-top:5px;border:1px solid #000;padding:4px 6px;margin-bottom:20px">
+          <div style="display:flex;justify-content:space-between;gap:12px">
+            <div style="width:65%"><strong>In Words:</strong> ${esc(takaWords(grandNet))}</div>
+            <div style="width:32%;text-align:right"><strong>Cost (%):</strong> ${esc(costPct)}</div>
+          </div>
+          <div style="margin-top:5px;border-top:1px dashed #ccc;padding-top:3px"><strong>Remarks:</strong> ${esc(b.remarks || '')}</div>
+        </div>
+        <table style="margin-top:20px">
+          <tr class="sign-row">
+            <td style="width:25%">${esc(b.daName || '')}</td>
+            <td style="width:25%">${esc(b.checkedBy || '')}</td>
+            <td style="width:25%">${esc(recheckSign)}</td>
+            <td style="width:25%"></td>
+          </tr>
+          <tr>
+            <td style="width:25%;text-align:center">Prepared By</td>
+            <td style="width:25%;text-align:center">Checked By DIC</td>
+            <td style="width:25%;text-align:center">Rechecked By RSM/Sr RSM</td>
+            <td style="width:25%;text-align:center">Approved By</td>
+          </tr>
+        </table>`;
     }
     function printDelivery(id) {
       const b = state.bills.find(x => x.id === id); if (!b) return;
-      openPrintDoc('DeliveryBill', buildDeliveryPrintHtml(b));
+      openPrintDoc('DeliveryBill', buildDeliveryPrintHtml(b), false);
     }
     function printBatchDelivery() {
-      const list = state.bills.filter(b => b.status === 'green' && inMonth(b.submitDate || b.depDate, state.globalMonth)).slice(0, 10);
+      const list = state.bills
+        .filter(b => b.status === 'green' && inMonth(b.submitDate || b.depDate, state.globalMonth))
+        .sort((a, b) => String(a.submitDate || a.depDate || '').localeCompare(String(b.submitDate || b.depDate || '')))
+        .slice(0, 10);
       if (!list.length) { toast('No approved bills to print', true); return; }
       const html = list.map(b => `<div class="print-page">${buildDeliveryPrintHtml(b)}</div>`).join('');
-      openPrintDoc('BatchBills', html);
+      openPrintDoc('BatchBills', html, false);
+    }
+    function printBillSummary(daName) {
+      const rows = getSummaryRowsForDa(daName);
+      if (!rows.length) { toast('No approved bills for this DA', true); return; }
+      let tS = 0, tTk = 0, tDA = 0, tN = 0;
+      const tbody = rows.map(r => {
+        tS += r.sales; tTk += r.taka; tDA += r.da; tN += r.net;
+        return `<tr>
+          <td style="padding:2px 4px;text-align:center">${r.sl}</td>
+          <td style="padding:2px 4px;text-align:left">${esc(r.date)}</td>
+          <td style="padding:2px 4px;text-align:left">${esc(r.territory)}</td>
+          <td style="padding:2px 4px;text-align:left">${esc(r.type)}</td>
+          <td style="padding:2px 4px;text-align:right">${r.sales.toFixed(2)}</td>
+          <td style="padding:2px 4px;text-align:right">${r.taka.toFixed(2)}</td>
+          <td style="padding:2px 4px;text-align:right">${r.da.toFixed(2)}</td>
+          <td style="padding:2px 4px;text-align:right">${r.net.toFixed(2)}</td>
+          <td style="padding:2px 4px;text-align:right">${r.cost.toFixed(2)}%</td>
+        </tr>`;
+      }).join('');
+      const tcp = tS > 0 ? ((tN / tS) * 100).toFixed(2) + '%' : '0.00%';
+      openPrintDoc('BillSummary', `
+        <div class="hdr">
+          <h2>MONICO PHARMA LTD</h2>
+          <h4>Travels Allowance Bill Summary</h4>
+          <h5>Kushtia Depot</h5>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:10px;font-weight:bold">
+          <div>DA: ${esc(daName)}</div>
+          <div>Designation: Delivery Assistant</div>
+          <div>Month: ${esc(monthLabel(state.globalMonth))}</div>
+        </div>
+        <table style="margin-bottom:10px">
+          <thead>
+            <tr style="background:#f0f0f0">
+              <th style="padding:2px 4px;text-align:center">Sl</th>
+              <th style="padding:2px 4px;text-align:left">Date</th>
+              <th style="padding:2px 4px;text-align:left">Territory</th>
+              <th style="padding:2px 4px;text-align:left">Type</th>
+              <th style="padding:2px 4px;text-align:right">TP Sales</th>
+              <th style="padding:2px 4px;text-align:right">Taka</th>
+              <th style="padding:2px 4px;text-align:right">DA</th>
+              <th style="padding:2px 4px;text-align:right">Net Amount</th>
+              <th style="padding:2px 4px;text-align:right">Cost %</th>
+            </tr>
+          </thead>
+          <tbody>${tbody}</tbody>
+          <tfoot>
+            <tr style="font-weight:bold;background:#e9ecef">
+              <td colspan="4" style="text-align:right;padding:2px 4px">Grand Total</td>
+              <td style="text-align:right;padding:2px 4px">${tS.toFixed(2)}</td>
+              <td style="text-align:right;padding:2px 4px">${tTk.toFixed(2)}</td>
+              <td style="text-align:right;padding:2px 4px">${tDA.toFixed(2)}</td>
+              <td style="text-align:right;padding:2px 4px">${tN.toFixed(2)}</td>
+              <td style="text-align:right;padding:2px 4px">${tcp}</td>
+            </tr>
+          </tfoot>
+        </table>
+        <div style="display:flex;justify-content:space-between;margin-top:10px;font-weight:bold;border:1px solid #000;padding:5px">
+          <div style="width:70%">In Words: ${esc(takaWords(tN))}</div>
+          <div style="width:28%;text-align:right">Cost %: ${tcp}</div>
+        </div>
+        <table style="margin-top:40px">
+          <tr class="sign-row-lg">
+            <td style="width:25%">Prepared DIC</td>
+            <td style="width:25%">Delivery Assistant</td>
+            <td style="width:25%">RSM/Sr.RSM</td>
+            <td style="width:25%">Approved by Accounts</td>
+          </tr>
+        </table>`, false);
+    }
+    function printIouRegister() {
+      const list = state.ious.filter(i => inMonth(i.date, state.globalMonth));
+      if (!list.length) { toast('No IOU records to print', true); return; }
+      let tS = 0, tR = 0, tSo = 0, tQ = 0, tB = 0, tT = 0;
+      const tbody = list.map((item, i) => {
+        const sales = Number(item.sales || 0);
+        const ret = Number(item.returnVal || 0);
+        const sold = item.soldVal != null && item.soldVal !== '' ? Number(item.soldVal) : (sales - ret);
+        const qty = Number(item.qty || 0);
+        const bqty = Number(item.bundleQty || 0);
+        const taka = Number(item.taka || 0) + Number(item.extraPayable || 0);
+        const pct = item.percent != null && item.percent !== '' ? String(item.percent) : (sold > 0 ? ((taka / sold) * 100).toFixed(2) : '0');
+        tS += sales; tR += ret; tSo += sold; tQ += qty; tB += bqty; tT += taka;
+        return `<tr>
+          <td style="text-align:center">${i + 1}</td>
+          <td>${esc(fmtDateDMY(item.date))}</td>
+          <td>${esc(item.daName || '')}</td>
+          <td style="text-align:center">${esc(item.type || 'Delivery')}</td>
+          <td>${esc(item.territory || '')}</td>
+          <td>${esc(item.mpo || '')}</td>
+          <td style="text-align:center">${esc(item.summary || '')}</td>
+          <td style="text-align:right">${sales.toFixed(2)}</td>
+          <td style="text-align:right">${ret.toFixed(2)}</td>
+          <td style="text-align:right">${sold.toFixed(2)}</td>
+          <td style="text-align:center">${qty}</td>
+          <td style="text-align:center">${bqty}</td>
+          <td style="text-align:right">${taka.toFixed(2)}</td>
+          <td style="text-align:right">${esc(pct)}%</td>
+          <td>${esc(item.remarks || '')}</td>
+        </tr>`;
+      }).join('');
+      const totPct = tSo > 0 ? ((tT / tSo) * 100).toFixed(2) + '%' : '';
+      openPrintDoc('IOURegister', `
+        <div class="hdr">
+          <h2>MONICO PHARMA LTD</h2>
+          <h4>IOU Register</h4>
+          <h5>Kushtia Depot</h5>
+          <h6>${ADDRESS}</h6>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:10px;font-weight:bold">
+          <div>Period: ${esc(monthLabel(state.globalMonth))}</div>
+          <div>Filter: All DA</div>
+        </div>
+        <table class="iou-table">
+          <thead>
+            <tr style="background:#e0e0e0">
+              <th style="text-align:center;width:4%">#</th>
+              <th style="width:9%">Date</th>
+              <th style="width:10%">DA</th>
+              <th style="text-align:center;width:6%">Type</th>
+              <th style="width:10%">Territory</th>
+              <th style="width:6%">MPO</th>
+              <th style="text-align:center;width:5%">Sum</th>
+              <th style="text-align:right;width:7%">TP Sales</th>
+              <th style="text-align:right;width:5%">Ret</th>
+              <th style="text-align:right;width:7%">Sold</th>
+              <th style="text-align:center;width:5%">Inv.Qty</th>
+              <th style="text-align:center;width:5%">Bund.Qty</th>
+              <th style="text-align:right;width:5%">Taka</th>
+              <th style="text-align:right;width:4%">%</th>
+              <th style="width:12%">Remarks</th>
+            </tr>
+          </thead>
+          <tbody>${tbody}</tbody>
+          <tfoot>
+            <tr style="font-weight:bold;background:#e9ecef">
+              <td colspan="7" style="text-align:right">Total:</td>
+              <td style="text-align:right">${tS.toFixed(2)}</td>
+              <td style="text-align:right">${tR.toFixed(2)}</td>
+              <td style="text-align:right">${tSo.toFixed(2)}</td>
+              <td style="text-align:center">${tQ}</td>
+              <td style="text-align:center">${tB}</td>
+              <td style="text-align:right">${tT.toFixed(2)}</td>
+              <td style="text-align:right">${totPct}</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+        <table style="margin-top:30px">
+          <tr class="sign-row">
+            <td style="width:50%">Prepared By</td>
+            <td style="width:50%">Checked By DIC</td>
+          </tr>
+        </table>`, true);
     }
     function printTopSheet(reportId) {
       const r = state.topSheets.find(x => x.reportId === reportId); if (!r) return;
-      const rows = Object.entries(r.details || {}).sort().map(([da, amt], i) => `<tr><td class="c">${i+1}</td><td>${esc(da)}</td><td class="r">${money(amt)}</td></tr>`).join('');
-      openPrintDoc(r.reportId, `<div class="hdr"><h2>MONICO PHARMA LTD</h2><h4>Month Wise Top Sheet — ${esc(r.monthLabel)}</h4></div>
-        <p><b>Report ID:</b> ${esc(r.reportId)} | <b>Sales:</b> ৳${money(r.sales)} | <b>Cost %:</b> ${Number(r.costPercent||0).toFixed(2)}%</p>
-        <table><thead><tr><th>Sl</th><th>DA Name</th><th class="r">Net Amount (Tk)</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="2" class="r">TOTAL</th><th class="r">${money(r.grandTotal)}</th></tr></tfoot></table>
-        <div class="sig"><div>Prepared By DIC</div><div>Rechecked RSM</div><div>Approved Accounts</div></div>`);
+      const rows = Object.entries(r.details || {}).sort().map(([da, amt], i) => `<tr>
+        <td style="text-align:center;padding:4px">${i + 1}</td>
+        <td style="padding:4px">${esc(r.monthLabel || r.month || '')}</td>
+        <td style="padding:4px">${esc(da)}</td>
+        <td style="text-align:right;padding:4px">${Number(amt || 0).toFixed(2)}</td>
+      </tr>`).join('');
+      const genDate = r.generatedAt ? fmtDateDMY(new Date(r.generatedAt).toISOString().slice(0, 10)) : fmtDateDMY(todayIso());
+      openPrintDoc(r.reportId, `
+        <div class="hdr">
+          <h2>MONICO PHARMA LTD</h2>
+          <h4>Travels Allowance Bill Summary Month Wise Top Sheet</h4>
+          <h5>Kushtia Depot</h5>
+        </div>
+        <div style="display:flex;justify-content:space-between;margin-bottom:10px;font-weight:bold">
+          <div>Report ID: ${esc(r.reportId)}</div>
+          <div>Month: ${esc(r.monthLabel || r.month || '')}</div>
+          <div>Date: ${esc(genDate)}</div>
+        </div>
+        <table style="margin-bottom:10px">
+          <thead>
+            <tr style="background:#f0f0f0">
+              <th style="padding:4px;text-align:center;width:5%">Sl</th>
+              <th style="padding:4px;text-align:left;width:15%">Month</th>
+              <th style="padding:4px;text-align:left;width:25%">DA Name</th>
+              <th style="padding:4px;text-align:right;width:55%">Net Amount (Taka + DA)</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+          <tfoot style="font-weight:bold;background:#e9ecef">
+            <tr>
+              <td colspan="3" style="text-align:right;padding:4px">TOTAL:</td>
+              <td style="text-align:right;padding:4px">${Number(r.grandTotal || 0).toFixed(2)}</td>
+            </tr>
+          </tfoot>
+        </table>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:30px;font-size:14px;border:1px solid #000;padding:10px">
+          <div style="width:50%"><strong>Total TP Sales:</strong> ${Number(r.sales || 0).toFixed(2)}</div>
+          <div style="width:40%;text-align:right"><strong>Delivery Cost %:</strong> ${Number(r.costPercent || 0).toFixed(2)}%</div>
+        </div>
+        <table style="margin-top:50px">
+          <tr class="sign-row-lg">
+            <td style="width:33.33%">Prepared By DIC</td>
+            <td style="width:33.33%">Rechecked RSM/Sr.RSM</td>
+            <td style="width:33.33%">Approved By Accounts</td>
+          </tr>
+        </table>`, false);
     }
     function printOffice(type, id) {
       if (type === 'lunch') {
