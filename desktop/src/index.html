@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' https: wss: data: blob:; connect-src 'self' https: wss: data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; img-src 'self' https: http: data: blob:; frame-src 'self' about: data: blob:;" />
-  <title>Monico Bill Manager — Kushtia Depot</title>
+  <title>AccuDesk — Smart Business. Simple Accounting.</title>
+  <link rel="icon" type="image/png" href="assets/accudesk-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
@@ -63,11 +64,21 @@
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
     }
     .brand-mark {
-      width: 52px; height: 52px; border-radius: 14px;
-      background: linear-gradient(135deg, var(--navy), var(--teal));
+      width: 72px; height: 72px; border-radius: 16px;
+      background: #fff;
       display: inline-flex; align-items: center; justify-content: center;
-      color: #fff; font-weight: 700; font-size: 20px; margin-bottom: 12px;
+      overflow: hidden; margin-bottom: 12px;
+      box-shadow: 0 6px 18px rgba(11, 37, 69, 0.16);
+      border: 1px solid #E2E8F0;
     }
+    .brand-mark img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .topbar-logo {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: #fff; overflow: hidden; flex-shrink: 0;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .topbar-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .tabs-inline {
       display: flex; gap: 6px; background: var(--bg); padding: 4px; border-radius: 10px; margin: 14px 0;
     }
@@ -81,26 +92,37 @@
     .topbar {
       background: var(--navy-deep);
       color: #fff;
-      padding: 8px 16px;
+      padding: 8px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       gap: 10px;
       position: sticky; top: 0; z-index: 40;
       box-shadow: 0 3px 12px rgba(0,0,0,.18);
+      min-height: 56px;
     }
-    .topbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .topbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; min-width: 0; flex: 1; }
+    .topbar-brand { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
     .suite-switch {
-      display: flex; gap: 3px; background: rgba(255,255,255,.12); padding: 3px; border-radius: 10px; flex-wrap: wrap;
+      display: flex; gap: 3px; background: rgba(255,255,255,.12); padding: 3px; border-radius: 10px;
+      flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none;
+      max-width: 100%; min-width: 0; align-items: center;
     }
+    .suite-switch::-webkit-scrollbar { display: none; }
     .suite-switch button {
-      border: none; background: transparent; color: rgba(255,255,255,.82);
-      padding: 6px 11px; border-radius: 8px; font-weight: 600; font-size: 12.5px; cursor: pointer; white-space: nowrap;
+      border: none; background: transparent; color: rgba(255,255,255,.84);
+      padding: 0 11px; height: 32px; line-height: 32px; border-radius: 7px;
+      font-weight: 600; font-size: 12px; cursor: pointer;
+      white-space: nowrap; flex-shrink: 0;
+      transition: background .16s ease, color .16s ease, box-shadow .16s ease;
     }
-    .suite-switch button:hover { background: rgba(255,255,255,.1); color: #fff; }
-    .suite-switch button.active { background: var(--teal); color: #fff; }
-    .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .suite-switch button:hover { background: rgba(255,255,255,.12); color: #fff; }
+    .suite-switch button.active {
+      background: var(--teal); color: #fff;
+      box-shadow: 0 2px 8px rgba(13, 148, 136, 0.4);
+    }
+    .topbar-right { display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; flex-shrink: 0; }
     .sync-pill {
       padding: 5px 10px; border-radius: 99px; font-size: 12px; font-weight: 700; cursor: pointer;
       background: var(--emerald-soft); color: var(--emerald); white-space: nowrap;
@@ -127,16 +149,39 @@
 
     .layout { display: flex; min-height: calc(100vh - 60px); }
     .sidebar {
-      width: 225px; background: #fff; border-right: 1px solid var(--border);
-      padding: 12px 10px; display: flex; flex-direction: column; gap: 4px; flex-shrink: 0;
+      width: 230px; background: #fff; border-right: 1px solid var(--border);
+      padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; flex-shrink: 0;
     }
+    .nav-group-label {
+      font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+      color: #64748B; padding: 10px 10px 4px; margin-top: 2px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .nav-group-label:first-child { padding-top: 2px; margin-top: 0; }
     .nav-btn {
-      width: 100%; text-align: left; border: none; background: transparent;
-      padding: 10px 12px; border-radius: 10px; font-weight: 600; font-size: 14px;
+      position: relative; width: 100%; text-align: left; border: none; background: transparent;
+      padding: 9px 12px 9px 14px; border-radius: 10px; font-weight: 600; font-size: 13px;
       color: #334155; cursor: pointer; display: flex; align-items: center; gap: 8px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      transition: background .18s ease, color .18s ease, box-shadow .22s ease, transform .15s ease;
     }
-    .nav-btn:hover { background: var(--bg); }
-    .nav-btn.active { background: var(--navy-deep); color: #fff; }
+    .nav-btn:hover { background: #F1F5F9; color: var(--navy-deep); }
+    .nav-btn.active {
+      background: linear-gradient(90deg, #0B2545 0%, #134074 100%);
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(11, 37, 69, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+    .nav-btn.active::before {
+      content: '';
+      position: absolute;
+      left: 4px;
+      top: 7px;
+      bottom: 7px;
+      width: 3px;
+      border-radius: 99px;
+      background: #2DD4BF;
+      box-shadow: 0 0 8px rgba(45, 212, 191, 0.65);
+    }
     .main { flex: 1; padding: 18px 22px; overflow-x: auto; max-width: 1440px; }
 
     /* Cards & forms */
@@ -445,9 +490,11 @@
   <!-- LOGIN VIEW -->
   <div id="authView" class="auth-wrap">
     <div class="auth-card">
-      <div class="brand-mark">MP</div>
-      <h1 style="color:#0B2545;font-size:24px;">Monico Bill Manager</h1>
-      <p style="color:#64748B;font-size:13px;margin-top:2px;">Monico Pharma Ltd — Multi-Depot Unified Suite</p>
+      <div style="text-align:center;">
+        <div class="brand-mark"><img src="assets/accudesk-icon.png" alt="AccuDesk Logo" /></div>
+        <h1 style="color:#0B2545;font-size:25px;">AccuDesk</h1>
+        <p style="color:#64748B;font-size:13px;margin-top:2px;">Smart Business. Simple Accounting.</p>
+      </div>
 
       <div id="authIdForm" style="margin-top:16px;">
         <div style="margin-bottom:10px;">
@@ -473,10 +520,12 @@
   <div id="appView" class="hidden">
     <header class="topbar no-print">
       <div class="topbar-left">
-        <div style="width:34px;height:34px;border-radius:9px;background:#0D9488;display:flex;align-items:center;justify-content:center;font-weight:700;">MP</div>
-        <div>
-          <div style="font-weight:700;font-size:15px;">Monico Bills</div>
-          <div id="topRoleSubtitle" style="font-size:11px;opacity:.75;">Kushtia Depot</div>
+        <div class="topbar-brand">
+          <div class="topbar-logo"><img src="assets/accudesk-icon.png" alt="AccuDesk" /></div>
+          <div>
+            <div style="font-weight:700;font-size:14.5px;line-height:1.15;white-space:nowrap;">AccuDesk</div>
+            <div id="topRoleSubtitle" style="font-size:10.5px;opacity:.75;white-space:nowrap;">Kushtia Depot</div>
+          </div>
         </div>
         <div id="suiteSwitch" class="suite-switch hidden">
           <button id="suiteDeliveryBtn" class="active" onclick="switchSuite('delivery')">Delivery &amp; IOU</button>
@@ -484,6 +533,7 @@
           <button id="suiteConvBtn" onclick="switchSuite('conveyance')">Conveyance Bill</button>
           <button id="suiteBankBtn" onclick="switchSuite('bank')">Bank Deposit</button>
           <button id="suiteDepotBtn" onclick="switchSuite('depot')">Depot Bill</button>
+          <button id="suiteSettingBtn" onclick="switchSuite('setting')">Setting</button>
         </div>
       </div>
       <div class="topbar-right">
@@ -1920,6 +1970,12 @@
           ['depot_uploads', 'File Upload'],
         ];
       }
+      if (state.suite === 'setting') {
+        return [
+          ['depot_setting', 'Setting'],
+          ['settings', 'Backup'],
+        ];
+      }
       if (role === 'user') {
         return [
           ['delivery_dashboard', 'Dashboard'],
@@ -1934,8 +1990,6 @@
           ['delivery_approved', 'Approved History'],
           ['delivery_summary', 'Bill Summary'],
           ['delivery_topsheet', 'Top Sheet'],
-          ['depot_setting', 'Setting'],
-          ['settings', 'Backup'],
         ];
       }
       return [
@@ -1947,8 +2001,6 @@
         ['delivery_summary', 'Bill Summary'],
         ['delivery_topsheet', 'Top Sheet'],
         ['users', 'Users'],
-        ['depot_setting', 'Setting'],
-        ['settings', 'Backup'],
       ];
     }
     function switchSuite(s) {
@@ -1958,12 +2010,14 @@
       document.getElementById('suiteConvBtn').classList.toggle('active', s === 'conveyance');
       document.getElementById('suiteBankBtn').classList.toggle('active', s === 'bank');
       document.getElementById('suiteDepotBtn').classList.toggle('active', s === 'depot');
+      document.getElementById('suiteSettingBtn')?.classList.toggle('active', s === 'setting');
       const defaults = {
         delivery: 'delivery_dashboard',
         office: 'office_dashboard',
         conveyance: 'conv_entry',
         bank: 'bank_dashboard',
         depot: 'depot_dashboard',
+        setting: 'depot_setting',
       };
       state.tab = defaults[s] || 'delivery_dashboard';
       render();
@@ -1975,13 +2029,44 @@
       if (isDeviceOnline() && Date.now() - lastSyncAt > 8000) preloadViaRest({ skipIfEditing: true });
     }
 
+    function getNavCategory(suite, key) {
+      if (suite === 'delivery') {
+        if (key === 'delivery_dashboard') return 'Overview';
+        if (['delivery_entry', 'delivery_history', 'delivery_approved', 'delivery_iou'].includes(key)) return 'Operations';
+        if (['delivery_summary', 'delivery_topsheet'].includes(key)) return 'Reports';
+        return 'Administration';
+      }
+      if (suite === 'office') {
+        return key === 'office_dashboard' ? 'Overview' : 'Monthly Bills';
+      }
+      if (suite === 'conveyance') {
+        if (['conv_entry', 'conv_summary', 'conv_monthwise'].includes(key)) return 'Conveyance Bills';
+        if (['conv_iou', 'conv_ioudb'].includes(key)) return 'IOU Management';
+        return 'Setup';
+      }
+      if (suite === 'bank') {
+        if (key === 'bank_dashboard') return 'Overview';
+        if (key === 'bank_entry') return 'Transactions';
+        return 'Accounts & Reports';
+      }
+      if (suite === 'depot') {
+        if (key === 'depot_dashboard') return 'Overview';
+        if (['depot_bills', 'depot_reports', 'depot_topsheet'].includes(key)) return 'Bills & Reports';
+        return 'Setup & Files';
+      }
+      return 'System Settings';
+    }
     function render() {
       if (!state.currentUser) return;
       const items = getNavItems();
       if (!items.some(([k]) => k === state.tab)) state.tab = items[0][0];
-      document.getElementById('sidebar').innerHTML = items.map(([k, lbl]) =>
-        `<button class="nav-btn ${state.tab === k ? 'active' : ''}" onclick="goTab('${k}')">${esc(lbl)}</button>`
-      ).join('');
+      let lastGroup = '';
+      document.getElementById('sidebar').innerHTML = items.map(([k, lbl]) => {
+        const grp = getNavCategory(state.suite, k);
+        const hdr = grp !== lastGroup ? `<div class="nav-group-label">${esc(grp)}</div>` : '';
+        lastGroup = grp;
+        return `${hdr}<button class="nav-btn ${state.tab === k ? 'active' : ''}" title="${esc(lbl)}" onclick="goTab('${k}')">${esc(lbl)}</button>`;
+      }).join('');
 
       const main = document.getElementById('mainContent');
       switch (state.tab) {

@@ -70,7 +70,7 @@ function createWindow() {
     height: 860,
     minWidth: 1100,
     minHeight: 720,
-    title: 'Monico Bill Manager — Kushtia Depot',
+    title: 'AccuDesk — Smart Business. Simple Accounting.',
     backgroundColor: '#0B2545',
     autoHideMenuBar: true,
     show: false,

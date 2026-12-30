@@ -1,7 +1,7 @@
 {
-  "name": "monico-bill-manager-desktop",
+  "name": "accudesk-desktop",
   "version": "2.0.0",
-  "description": "Monico Pharma Ltd (Kushtia Depot) — Unified Delivery, IOU & Office Bills Desktop Application",
+  "description": "AccuDesk — Smart Business. Simple Accounting. Multi-Depot Bill Management Desktop Application",
   "main": "main.js",
   "author": "Monico Pharma Ltd — Kushtia Depot",
   "license": "UNLICENSED",
@@ -14,8 +14,8 @@
     "build:dir": "electron-builder --dir"
   },
   "build": {
-    "appId": "com.monicopharma.billmanager",
-    "productName": "Monico Bill Manager",
+    "appId": "com.accudesk.desktop",
+    "productName": "AccuDesk",
     "asar": true,
     "directories": {
       "output": "dist",
@@ -29,6 +29,7 @@
       "assets/**/*"
     ],
     "win": {
+      "icon": "assets/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -49,7 +50,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Monico Bill Manager",
+      "shortcutName": "AccuDesk",
       "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
     },
     "portable": {

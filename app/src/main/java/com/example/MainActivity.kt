@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -90,7 +91,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -278,9 +281,22 @@ private fun MonicoAppRoot(state: AppUiState, vm: MainViewModel) {
       contentAlignment = Alignment.Center,
     ) {
       Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(
+          shape = RoundedCornerShape(20.dp),
+          color = Color.White,
+          shadowElevation = 8.dp,
+          modifier = Modifier.size(72.dp),
+        ) {
+          Image(
+            painter = painterResource(id = R.drawable.accudesk_icon),
+            contentDescription = "AccuDesk logo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
         CircularProgressIndicator(color = TealAccent)
-        Text("Monico Bill Manager", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
-        Text("Connecting to Firebase...", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.7f))
+        Text("AccuDesk", style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.Bold)
+        Text("Smart Business. Simple Accounting.", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f))
       }
     }
     return
@@ -662,18 +678,22 @@ private fun AppHeaderBar(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-          Box(
-            modifier = Modifier
-              .size(36.dp)
-              .clip(RoundedCornerShape(10.dp))
-              .background(TealAccent),
-            contentAlignment = Alignment.Center,
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = Color.White,
+            shadowElevation = 2.dp,
+            modifier = Modifier.size(38.dp),
           ) {
-            Icon(Icons.Rounded.LocalShipping, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Image(
+              painter = painterResource(id = R.drawable.accudesk_icon),
+              contentDescription = "AccuDesk",
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
           }
           Column {
             Text(
-              "Monico Bills",
+              "AccuDesk",
               style = MaterialTheme.typography.titleMedium,
               color = Color.White,
               fontWeight = FontWeight.Bold,

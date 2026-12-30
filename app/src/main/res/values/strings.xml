@@ -1,9 +1,9 @@
 <resources>
-    <string name="app_name">Monico Bills</string>
-    <string name="company_name">MONICO PHARMA LTD</string>
+    <string name="app_name">AccuDesk</string>
+    <string name="company_name">AccuDesk</string>
     <string name="depot_name">Kushtia Depot</string>
     <string name="depot_address">0004-01, Dr Anowarul Korim Sarok, Kanabiler More, Jugiya, Kushtia-7000</string>
-    <string name="login_subtitle">Unified Delivery, IOU &amp; Office Bill Suite</string>
+    <string name="login_subtitle">Smart Business. Simple Accounting.</string>
     <string name="sign_in">Sign In</string>
     <string name="logout">Sign Out</string>
     <string name="suite_delivery">Delivery &amp; IOU</string>

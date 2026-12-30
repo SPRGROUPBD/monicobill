@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,7 +49,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,6 +59,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.FirebaseConfig
 import com.example.ui.components.RolePill
 import com.example.ui.components.SyncBadge
@@ -106,35 +110,34 @@ fun LoginScreen(
       Spacer(Modifier.height(12.dp))
 
       // Brand Emblem
-      Box(
-        modifier = Modifier
-          .size(68.dp)
-          .clip(RoundedCornerShape(20.dp))
-          .background(TealAccent.copy(alpha = 0.2f)),
-        contentAlignment = Alignment.Center,
+      Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Color.White,
+        shadowElevation = 10.dp,
+        modifier = Modifier.size(86.dp),
       ) {
-        Icon(
-          Icons.Rounded.MedicalServices,
-          contentDescription = "Monico Pharma",
-          tint = Color(0xFF5EEAD4),
-          modifier = Modifier.size(38.dp),
+        Image(
+          painter = painterResource(id = R.drawable.accudesk_icon),
+          contentDescription = "AccuDesk app icon",
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.fillMaxSize(),
         )
       }
-      Spacer(Modifier.height(12.dp))
+      Spacer(Modifier.height(14.dp))
       Text(
-        "MONICO PHARMA LTD",
+        "AccuDesk",
         style = MaterialTheme.typography.headlineMedium,
         color = Color.White,
         fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center,
       )
       Text(
-        "Unified Delivery, IOU & Office Bill Suite",
+        "Smart Business. Simple Accounting.",
         style = MaterialTheme.typography.bodyMedium,
-        color = Color.White.copy(alpha = 0.78f),
+        color = Color.White.copy(alpha = 0.82f),
         textAlign = TextAlign.Center,
       )
-      Spacer(Modifier.height(24.dp))
+      Spacer(Modifier.height(22.dp))
 
       // Login Card
       Surface(
