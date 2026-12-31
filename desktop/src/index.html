@@ -92,35 +92,82 @@
     .topbar {
       background: var(--navy-deep);
       color: #fff;
-      padding: 8px 14px;
+      padding: 8px 16px 0;
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: nowrap;
-      gap: 10px;
-      position: sticky; top: 0; z-index: 40;
-      box-shadow: 0 3px 12px rgba(0,0,0,.18);
-      min-height: 56px;
+      flex-direction: column;
+      gap: 8px;
+      position: sticky; top: 0; z-index: 50;
+      box-shadow: 0 3px 14px rgba(0,0,0,.22);
     }
-    .topbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; min-width: 0; flex: 1; }
-    .topbar-brand { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
+    .topbar-row-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: nowrap;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; min-width: 0; }
+    .topbar-brand {
+      display: flex; align-items: center; gap: 10px; flex-shrink: 0; cursor: pointer;
+      padding: 2px 6px 2px 2px; border-radius: 10px; transition: background .15s ease;
+    }
+    .topbar-brand:hover { background: rgba(255,255,255,.08); }
     .suite-switch {
-      display: flex; gap: 3px; background: rgba(255,255,255,.12); padding: 3px; border-radius: 10px;
-      flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none;
-      max-width: 100%; min-width: 0; align-items: center;
+      display: flex; align-items: center; gap: 4px;
+      background: rgba(255,255,255,.08); padding: 4px 6px;
+      border-radius: 10px 10px 0 0; border-top: 1px solid rgba(255,255,255,.1);
+      flex-wrap: nowrap; overflow: visible; width: 100%;
     }
-    .suite-switch::-webkit-scrollbar { display: none; }
-    .suite-switch button {
-      border: none; background: transparent; color: rgba(255,255,255,.84);
-      padding: 0 11px; height: 32px; line-height: 32px; border-radius: 7px;
-      font-weight: 600; font-size: 12px; cursor: pointer;
-      white-space: nowrap; flex-shrink: 0;
+    .menu-home-btn {
+      border: none; background: transparent; color: rgba(255,255,255,.88);
+      padding: 0 12px; height: 32px; line-height: 32px; border-radius: 7px;
+      font-weight: 600; font-size: 12.5px; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+      display: inline-flex; align-items: center; gap: 6px;
       transition: background .16s ease, color .16s ease, box-shadow .16s ease;
     }
-    .suite-switch button:hover { background: rgba(255,255,255,.12); color: #fff; }
-    .suite-switch button.active {
+    .menu-home-btn:hover { background: rgba(255,255,255,.12); color: #fff; }
+    .menu-home-btn.active { background: var(--teal); color: #fff; box-shadow: 0 2px 8px rgba(13,148,136,.38); }
+    .menu-category { position: relative; flex-shrink: 0; }
+    .category-title {
+      display: inline-flex; align-items: center; gap: 5px;
+      height: 32px; line-height: 32px; padding: 0 11px; border-radius: 7px;
+      font-size: 12.5px; font-weight: 600; color: rgba(255,255,255,.88);
+      cursor: pointer; white-space: nowrap; user-select: none;
+      transition: background .16s ease, color .16s ease;
+    }
+    .category-title::after {
+      content: '▾'; font-size: 10px; opacity: .75; margin-left: 1px;
+    }
+    .menu-category:hover .category-title,
+    .menu-category.open .category-title {
+      background: rgba(255,255,255,.14); color: #fff;
+    }
+    .menu-category.active .category-title {
       background: var(--teal); color: #fff;
       box-shadow: 0 2px 8px rgba(13, 148, 136, 0.4);
+    }
+    .category-dropdown {
+      display: none;
+      position: absolute; top: calc(100% + 4px); left: 0;
+      min-width: 215px; background: #fff; color: var(--text);
+      border: 1px solid var(--border); border-radius: 12px;
+      padding: 6px; box-shadow: 0 16px 36px rgba(11, 37, 69, 0.24);
+      z-index: 80; flex-direction: column; gap: 2px;
+    }
+    .menu-category:hover .category-dropdown,
+    .menu-category.open .category-dropdown {
+      display: flex;
+    }
+    .menu-category:last-child .category-dropdown { left: auto; right: 0; }
+    .category-dropdown::before {
+      content: ''; position: absolute; top: -8px; left: 0; right: 0; height: 8px;
+    }
+    .submenu {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 11px; border-radius: 8px; text-decoration: none;
+      color: #334155; font-size: 13px; font-weight: 600; white-space: nowrap;
+      transition: background .15s ease, color .15s ease;
+    }
+    .submenu:hover { background: #F1F5F9; color: var(--navy-deep); }
+    .submenu.active {
+      background: linear-gradient(90deg, #0B2545 0%, #134074 100%);
+      color: #fff;
     }
     .topbar-right { display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; flex-shrink: 0; }
     .sync-pill {
@@ -147,23 +194,20 @@
       border: none; background: #fff; color: var(--navy-deep); cursor: pointer;
     }
 
-    .layout { display: flex; min-height: calc(100vh - 60px); }
-    .sidebar {
-      width: 230px; background: #fff; border-right: 1px solid var(--border);
-      padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; flex-shrink: 0;
+    .layout { display: flex; flex-direction: column; min-height: calc(100vh - 96px); width: 100%; }
+    .subnav-bar {
+      background: #fff; border-bottom: 1px solid var(--border);
+      padding: 8px 20px; display: flex; align-items: center; gap: 6px;
+      flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
     }
-    .nav-group-label {
-      font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
-      color: #64748B; padding: 10px 10px 4px; margin-top: 2px;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .nav-group-label:first-child { padding-top: 2px; margin-top: 0; }
+    .subnav-bar::-webkit-scrollbar { display: none; }
+    .subnav-bar.hidden { display: none !important; }
     .nav-btn {
-      position: relative; width: 100%; text-align: left; border: none; background: transparent;
-      padding: 9px 12px 9px 14px; border-radius: 10px; font-weight: 600; font-size: 13px;
-      color: #334155; cursor: pointer; display: flex; align-items: center; gap: 8px;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      transition: background .18s ease, color .18s ease, box-shadow .22s ease, transform .15s ease;
+      position: relative; width: auto; flex-shrink: 0; text-align: left; border: 1px solid transparent; background: transparent;
+      padding: 8px 14px 8px 16px; border-radius: 9px; font-weight: 600; font-size: 13px;
+      color: #334155; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+      white-space: nowrap;
+      transition: background .18s ease, color .18s ease, box-shadow .22s ease, border-color .18s ease;
     }
     .nav-btn:hover { background: #F1F5F9; color: var(--navy-deep); }
     .nav-btn.active {
@@ -174,7 +218,7 @@
     .nav-btn.active::before {
       content: '';
       position: absolute;
-      left: 4px;
+      left: 5px;
       top: 7px;
       bottom: 7px;
       width: 3px;
@@ -182,7 +226,60 @@
       background: #2DD4BF;
       box-shadow: 0 0 8px rgba(45, 212, 191, 0.65);
     }
-    .main { flex: 1; padding: 18px 22px; overflow-x: auto; max-width: 1440px; }
+    .main { flex: 1; padding: 18px 22px; overflow-x: auto; width: 100%; max-width: 1520px; margin: 0 auto; }
+
+    /* AccuDesk Dashboard */
+    .dash-kpi-row {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px; margin-bottom: 16px;
+    }
+    .dash-kpi {
+      background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
+      display: flex; align-items: center; gap: 12px; box-shadow: 0 2px 6px rgba(15,23,42,.04);
+    }
+    .dash-kpi-ico {
+      width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0; font-size: 20px; font-weight: 700;
+    }
+    .dash-ops-wrap {
+      display: grid; grid-template-columns: 1fr 270px; gap: 14px; margin-bottom: 16px;
+    }
+    @media (max-width: 1020px) { .dash-ops-wrap { grid-template-columns: 1fr; } }
+    .ops-panel {
+      background: #fff; border: 1px solid var(--border); border-radius: 16px; overflow: hidden;
+      box-shadow: 0 2px 8px rgba(15,23,42,.04);
+    }
+    .ops-panel-hdr {
+      background: linear-gradient(90deg, #0B2545 0%, #134074 100%);
+      color: #fff; padding: 11px 16px; display: flex; align-items: center; justify-content: space-between;
+      font-weight: 700; font-size: 14px;
+    }
+    .ops-grid {
+      padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px;
+    }
+    .mod-tile {
+      border: 1px solid var(--border); border-radius: 14px; padding: 16px 10px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+      cursor: pointer; text-align: center; background: #F8FAFC;
+      transition: transform .15s ease, box-shadow .18s ease, border-color .18s ease;
+    }
+    .mod-tile:hover {
+      transform: translateY(-2px); box-shadow: 0 8px 20px rgba(11,37,69,.12); border-color: var(--teal);
+    }
+    .mod-tile .m-ico {
+      width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    }
+    .mod-tile .m-lbl { font-size: 13px; font-weight: 700; color: var(--navy-deep); line-height: 1.2; }
+    .mod-tile .m-sub { font-size: 11px; color: var(--muted); font-weight: 500; }
+    .qa-btn {
+      width: 100%; padding: 10px 12px; border: none; border-radius: 10px; color: #fff; font-weight: 700;
+      font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 8px;
+      transition: opacity .15s ease, transform .12s ease;
+    }
+    .qa-btn:hover { opacity: .92; transform: translateX(2px); }
+    .dash-bottom-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px;
+    }
 
     /* Cards & forms */
     .card {
@@ -519,41 +616,86 @@
   <!-- APP VIEW -->
   <div id="appView" class="hidden">
     <header class="topbar no-print">
-      <div class="topbar-left">
-        <div class="topbar-brand">
-          <div class="topbar-logo"><img src="assets/accudesk-icon.png" alt="AccuDesk" /></div>
-          <div>
-            <div style="font-weight:700;font-size:14.5px;line-height:1.15;white-space:nowrap;">AccuDesk</div>
-            <div id="topRoleSubtitle" style="font-size:10.5px;opacity:.75;white-space:nowrap;">Kushtia Depot</div>
+      <div class="topbar-row-top">
+        <div class="topbar-left">
+          <div class="topbar-brand" onclick="openMenuModule('dashboard')" title="Back to AccuDesk Dashboard">
+            <div class="topbar-logo"><img src="assets/accudesk-icon.png" alt="AccuDesk" /></div>
+            <div>
+              <div style="font-weight:700;font-size:15px;line-height:1.15;white-space:nowrap;">AccuDesk</div>
+              <div id="topRoleSubtitle" style="font-size:10.5px;opacity:.75;white-space:nowrap;">Kushtia Depot</div>
+            </div>
           </div>
         </div>
-        <div id="suiteSwitch" class="suite-switch hidden">
-          <button id="suiteDeliveryBtn" class="active" onclick="switchSuite('delivery')">Delivery &amp; IOU</button>
-          <button id="suiteOfficeBtn" onclick="switchSuite('office')">Office Bills</button>
-          <button id="suiteConvBtn" onclick="switchSuite('conveyance')">Conveyance Bill</button>
-          <button id="suiteBankBtn" onclick="switchSuite('bank')">Bank Deposit</button>
-          <button id="suiteDepotBtn" onclick="switchSuite('depot')">Depot Bill</button>
-          <button id="suiteSettingBtn" onclick="switchSuite('setting')">Setting</button>
+        <div class="topbar-right">
+          <div id="depotSwitchWrap" class="depot-switch-wrap hidden">
+            <label for="depotSwitchSelect">Depot:</label>
+            <select id="depotSwitchSelect" onchange="switchActiveDepot(this.value)" title="Switch active depot database"></select>
+          </div>
+          <span id="syncPill" class="sync-pill" onclick="refreshAll()" title="Realtime connection status">Live</span>
+          <button id="syncBtn" class="btn btn-sm sync-btn" onclick="refreshAll()" title="Sync real-time data across all tabs">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+            <span id="syncBtnText">Sync</span>
+          </button>
+          <span id="userLabel" style="font-size:13px;font-weight:600;"></span>
+          <button class="btn btn-outline btn-sm" style="background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.25);" onclick="openChangePasswordModal()">Password</button>
+          <button class="btn btn-danger btn-sm" onclick="logout()">Sign Out</button>
         </div>
       </div>
-      <div class="topbar-right">
-        <div id="depotSwitchWrap" class="depot-switch-wrap hidden">
-          <label for="depotSwitchSelect">Depot:</label>
-          <select id="depotSwitchSelect" onchange="switchActiveDepot(this.value)" title="Switch active depot database"></select>
+
+      <div id="suiteSwitch" class="suite-switch hidden">
+        <button id="suiteHomeBtn" class="menu-home-btn active" onclick="openMenuModule('dashboard')">Dashboard</button>
+
+        <div class="menu-category" data-cat="hr">
+          <div class="category-title" onclick="toggleMenuCat(this, event)">HR &amp; Attendance</div>
+          <div class="category-dropdown">
+            <a href="#" class="submenu" data-mod="attendance" onclick="return openMenuModule('attendance', event)">Attendance</a>
+          </div>
         </div>
-        <span id="syncPill" class="sync-pill" onclick="refreshAll()" title="Realtime connection status">Live</span>
-        <button id="syncBtn" class="btn btn-sm sync-btn" onclick="refreshAll()" title="Sync real-time data across all tabs">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
-          <span id="syncBtnText">Sync</span>
-        </button>
-        <span id="userLabel" style="font-size:13px;font-weight:600;"></span>
-        <button class="btn btn-outline btn-sm" style="background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.25);" onclick="openChangePasswordModal()">Password</button>
-        <button class="btn btn-danger btn-sm" onclick="logout()">Sign Out</button>
+
+        <div class="menu-category" data-cat="accounts">
+          <div class="category-title" onclick="toggleMenuCat(this, event)">Accounts &amp; Finance</div>
+          <div class="category-dropdown">
+            <a href="#" class="submenu" data-mod="bank" onclick="return openMenuModule('bank', event)">Bank Deposit</a>
+            <a href="#" class="submenu" data-mod="depot" onclick="return openMenuModule('depot', event)">Depot Bill</a>
+            <a href="#" class="submenu" data-mod="conveyance" onclick="return openMenuModule('conveyance', event)">Conveyance Bill</a>
+            <a href="#" class="submenu" data-mod="office" onclick="return openMenuModule('office', event)">Lunch Bills</a>
+            <a href="#" class="submenu" data-mod="transport" onclick="return openMenuModule('transport', event)">Transport Bill</a>
+          </div>
+        </div>
+
+        <div class="menu-category" data-cat="ops">
+          <div class="category-title" onclick="toggleMenuCat(this, event)">Distribution &amp; Operations</div>
+          <div class="category-dropdown">
+            <a href="#" class="submenu" data-mod="delivery" onclick="return openMenuModule('delivery', event)">Delivery Bill</a>
+            <a href="#" class="submenu" data-mod="damage" onclick="return openMenuModule('damage', event)">Damage &amp; Repacking</a>
+          </div>
+        </div>
+
+        <div class="menu-category" data-cat="approval">
+          <div class="category-title" onclick="toggleMenuCat(this, event)">Application &amp; Approval</div>
+          <div class="category-dropdown">
+            <a href="#" class="submenu" data-mod="dcc" onclick="return openMenuModule('dcc', event)">DCC Application</a>
+          </div>
+        </div>
+
+        <div class="menu-category" data-cat="medical">
+          <div class="category-title" onclick="toggleMenuCat(this, event)">Medical &amp; Honorarium</div>
+          <div class="category-dropdown">
+            <a href="#" class="submenu" data-mod="honorarium" onclick="return openMenuModule('honorarium', event)">Doctor Honorarium</a>
+          </div>
+        </div>
+
+        <div class="menu-category" data-cat="system">
+          <div class="category-title" onclick="toggleMenuCat(this, event)">System Settings</div>
+          <div class="category-dropdown">
+            <a href="#" class="submenu" data-mod="setting" onclick="return openMenuModule('setting', event)">Settings</a>
+          </div>
+        </div>
       </div>
     </header>
 
     <div class="layout">
-      <aside id="sidebar" class="sidebar no-print"></aside>
+      <div id="subnavBar" class="subnav-bar no-print hidden"></div>
       <main id="mainContent" class="main"></main>
     </div>
   </div>
@@ -695,6 +837,19 @@
       depotUserFilterId: DEFAULT_DEPOT_ID,
       depotUsersMap: {},
       editingDepotUserKey: null,
+      // AccuDesk Dashboard & 5 new modules
+      attendanceRecords: [],
+      transportBills: [],
+      damageRepackings: [],
+      dccApplications: [],
+      doctorHonorariums: [],
+      attendanceFilterDate: new Date().toISOString().slice(0, 10),
+      modMonth: new Date().toISOString().slice(0, 7),
+      editingAttendance: null,
+      editingTransport: null,
+      editingDamage: null,
+      editingDcc: null,
+      editingHonorarium: null,
     };
 
     // ---- Security & Formatting Helpers ----
@@ -831,6 +986,16 @@
       state.bankDraft = null;
       state.depositDraft = null;
       state.depotBillDraft = null;
+      state.attendanceRecords = [];
+      state.transportBills = [];
+      state.damageRepackings = [];
+      state.dccApplications = [];
+      state.doctorHonorariums = [];
+      state.editingAttendance = null;
+      state.editingTransport = null;
+      state.editingDamage = null;
+      state.editingDcc = null;
+      state.editingHonorarium = null;
       state.deletePreviewResults = null;
       state.approvedPrintIndex = 0;
     }
@@ -1603,8 +1768,8 @@
       document.getElementById('userLabel').textContent = u.name;
       const canOffice = u.role === 'admin' || u.role === 'superadmin' || u.role === 'systemadmin';
       document.getElementById('suiteSwitch').classList.toggle('hidden', !canOffice);
-      state.suite = 'delivery';
-      state.tab = 'delivery_dashboard';
+      state.suite = canOffice ? 'dashboard' : 'delivery';
+      state.tab = canOffice ? 'accudesk_dashboard' : 'delivery_dashboard';
       clearDepotDataState();
       const depots = await fetchDepotsList();
       const target = resolveDepotForUser(u, depots);
@@ -1682,7 +1847,8 @@
           'lunchBills','cleanBills','dinnerBills','hsabBills',
           'convBills','convIous','convLocations','convTypes','convSettings',
           'banks','bankDeposits',
-          'bills','categories','particulars','reportEntries','reports','topSheets','uploads'
+          'bills','categories','particulars','reportEntries','reports','topSheets','uploads',
+          'attendanceRecords','transportBills','damageRepackings','dccApplications','doctorHonorariums'
         ];
         const results = await Promise.all(
           nodes.map(n =>
@@ -1732,6 +1898,15 @@
         if (okMap.reports) state.depotReports = Object.entries((map.reports && typeof map.reports === 'object') ? map.reports : {}).map(([id, v]) => ({ id, ...v })).sort((a, b) => String(b.generatedAt || '').localeCompare(String(a.generatedAt || '')));
         if (okMap.topSheets) state.depotTopSheets = Object.entries((map.topSheets && typeof map.topSheets === 'object') ? map.topSheets : {}).map(([id, v]) => ({ id, ...v })).sort((a, b) => String(b.generatedAt || '').localeCompare(String(a.generatedAt || '')));
         if (okMap.uploads) state.depotUploads = Object.entries((map.uploads && typeof map.uploads === 'object') ? map.uploads : {}).map(([id, v]) => ({ id, ...v })).sort((a, b) => String(b.uploadedAt || '').localeCompare(String(a.uploadedAt || '')));
+        ['attendanceRecords','transportBills','damageRepackings','dccApplications','doctorHonorariums'].forEach(n => {
+          if (okMap[n]) {
+            const val = (map[n] && typeof map[n] === 'object') ? map[n] : {};
+            state[n] = Object.entries(val).map(([id, v]) => ({ id, ...v })).sort((a, b) => {
+              const dc = String(b.date || '').localeCompare(String(a.date || ''));
+              return dc !== 0 ? dc : (b.timestamp || 0) - (a.timestamp || 0);
+            });
+          }
+        });
 
         lastSyncAt = Date.now();
         updateSyncPill(true);
@@ -1836,7 +2011,22 @@
           if (node === 'reports' || node === 'topSheets') arr.sort((a, b) => String(b.generatedAt || '').localeCompare(String(a.generatedAt || '')));
           if (node === 'uploads') arr.sort((a, b) => String(b.uploadedAt || '').localeCompare(String(a.uploadedAt || '')));
           state[key] = arr;
-          if (state.suite === 'depot' && !isEditingFormInMain()) render();
+          if ((state.suite === 'depot' || state.suite === 'dashboard') && !isEditingFormInMain()) render();
+        });
+      });
+      [
+        ['attendanceRecords', 'attendance'],
+        ['transportBills', 'transport'],
+        ['damageRepackings', 'damage'],
+        ['dccApplications', 'dcc'],
+        ['doctorHonorariums', 'honorarium'],
+      ].forEach(([node, suiteName]) => {
+        bindRtdbValue(node, s => {
+          state[node] = Object.entries(s.val() || {}).map(([id, v]) => ({ id, ...v })).sort((a, b) => {
+            const dc = String(b.date || '').localeCompare(String(a.date || ''));
+            return dc !== 0 ? dc : (b.timestamp || 0) - (a.timestamp || 0);
+          });
+          if ((state.suite === suiteName || state.suite === 'dashboard') && !isEditingFormInMain()) render();
         });
       });
     }
@@ -1922,8 +2112,68 @@
     }
 
     // ---- Navigation ----
+    const MODULE_DEFAULT_TABS = {
+      dashboard: 'accudesk_dashboard',
+      attendance: 'attendance_main',
+      delivery: 'delivery_dashboard',
+      office: 'office_dashboard',
+      conveyance: 'conv_entry',
+      bank: 'bank_dashboard',
+      depot: 'depot_dashboard',
+      transport: 'transport_main',
+      damage: 'damage_main',
+      dcc: 'dcc_main',
+      honorarium: 'honorarium_main',
+      setting: 'depot_setting',
+    };
+    function closeAllMenuCats() {
+      document.querySelectorAll('#suiteSwitch .menu-category.open').forEach(el => el.classList.remove('open'));
+    }
+    function toggleMenuCat(el, ev) {
+      if (ev) ev.stopPropagation();
+      const cat = el?.closest ? el.closest('.menu-category') : null;
+      if (!cat) return;
+      const wasOpen = cat.classList.contains('open');
+      closeAllMenuCats();
+      if (!wasOpen) cat.classList.add('open');
+    }
+    document.addEventListener('click', (e) => {
+      if (!e.target || !e.target.closest || !e.target.closest('#suiteSwitch')) {
+        closeAllMenuCats();
+      }
+    });
+    function syncSuiteMenuUi() {
+      const s = state.suite;
+      const homeBtn = document.getElementById('suiteHomeBtn');
+      if (homeBtn) homeBtn.classList.toggle('active', s === 'dashboard');
+      document.querySelectorAll('#suiteSwitch .submenu').forEach(a => {
+        a.classList.toggle('active', a.getAttribute('data-mod') === s);
+      });
+      document.querySelectorAll('#suiteSwitch .menu-category').forEach(cat => {
+        const hasActive = Boolean(cat.querySelector('.submenu.active'));
+        cat.classList.toggle('active', hasActive);
+      });
+    }
     function getNavItems() {
       const role = state.currentUser?.role || 'user';
+      if (state.suite === 'dashboard') {
+        return [['accudesk_dashboard', 'AccuDesk Dashboard']];
+      }
+      if (state.suite === 'attendance') {
+        return [['attendance_main', 'Attendance Register']];
+      }
+      if (state.suite === 'transport') {
+        return [['transport_main', 'Transport Bills']];
+      }
+      if (state.suite === 'damage') {
+        return [['damage_main', 'Damage & Repacking']];
+      }
+      if (state.suite === 'dcc') {
+        return [['dcc_main', 'DCC Application']];
+      }
+      if (state.suite === 'honorarium') {
+        return [['honorarium_main', 'Doctor Honorarium']];
+      }
       if (state.suite === 'office') {
         return [
           ['office_dashboard', 'Overview'],
@@ -2003,73 +2253,53 @@
         ['users', 'Users'],
       ];
     }
-    function switchSuite(s) {
-      state.suite = s;
-      document.getElementById('suiteDeliveryBtn').classList.toggle('active', s === 'delivery');
-      document.getElementById('suiteOfficeBtn').classList.toggle('active', s === 'office');
-      document.getElementById('suiteConvBtn').classList.toggle('active', s === 'conveyance');
-      document.getElementById('suiteBankBtn').classList.toggle('active', s === 'bank');
-      document.getElementById('suiteDepotBtn').classList.toggle('active', s === 'depot');
-      document.getElementById('suiteSettingBtn')?.classList.toggle('active', s === 'setting');
-      const defaults = {
-        delivery: 'delivery_dashboard',
-        office: 'office_dashboard',
-        conveyance: 'conv_entry',
-        bank: 'bank_dashboard',
-        depot: 'depot_dashboard',
-        setting: 'depot_setting',
-      };
-      state.tab = defaults[s] || 'delivery_dashboard';
+    function openMenuModule(mod, ev) {
+      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      closeAllMenuCats();
+      const role = state.currentUser?.role || 'user';
+      const target = role === 'user' ? 'delivery' : (MODULE_DEFAULT_TABS[mod] ? mod : 'dashboard');
+      state.suite = target;
+      state.tab = MODULE_DEFAULT_TABS[target] || 'accudesk_dashboard';
+      syncSuiteMenuUi();
       render();
       if (isDeviceOnline() && Date.now() - lastSyncAt > 8000) preloadViaRest({ skipIfEditing: true });
+      return false;
+    }
+    function switchSuite(s) {
+      return openMenuModule(s);
     }
     function goTab(t) {
       state.tab = t;
       render();
       if (isDeviceOnline() && Date.now() - lastSyncAt > 8000) preloadViaRest({ skipIfEditing: true });
     }
-
-    function getNavCategory(suite, key) {
-      if (suite === 'delivery') {
-        if (key === 'delivery_dashboard') return 'Overview';
-        if (['delivery_entry', 'delivery_history', 'delivery_approved', 'delivery_iou'].includes(key)) return 'Operations';
-        if (['delivery_summary', 'delivery_topsheet'].includes(key)) return 'Reports';
-        return 'Administration';
-      }
-      if (suite === 'office') {
-        return key === 'office_dashboard' ? 'Overview' : 'Monthly Bills';
-      }
-      if (suite === 'conveyance') {
-        if (['conv_entry', 'conv_summary', 'conv_monthwise'].includes(key)) return 'Conveyance Bills';
-        if (['conv_iou', 'conv_ioudb'].includes(key)) return 'IOU Management';
-        return 'Setup';
-      }
-      if (suite === 'bank') {
-        if (key === 'bank_dashboard') return 'Overview';
-        if (key === 'bank_entry') return 'Transactions';
-        return 'Accounts & Reports';
-      }
-      if (suite === 'depot') {
-        if (key === 'depot_dashboard') return 'Overview';
-        if (['depot_bills', 'depot_reports', 'depot_topsheet'].includes(key)) return 'Bills & Reports';
-        return 'Setup & Files';
-      }
-      return 'System Settings';
-    }
     function render() {
       if (!state.currentUser) return;
       const items = getNavItems();
       if (!items.some(([k]) => k === state.tab)) state.tab = items[0][0];
-      let lastGroup = '';
-      document.getElementById('sidebar').innerHTML = items.map(([k, lbl]) => {
-        const grp = getNavCategory(state.suite, k);
-        const hdr = grp !== lastGroup ? `<div class="nav-group-label">${esc(grp)}</div>` : '';
-        lastGroup = grp;
-        return `${hdr}<button class="nav-btn ${state.tab === k ? 'active' : ''}" title="${esc(lbl)}" onclick="goTab('${k}')">${esc(lbl)}</button>`;
-      }).join('');
+      const subnavBar = document.getElementById('subnavBar');
+      if (subnavBar) {
+        if (state.suite === 'dashboard' || items.length <= 1) {
+          subnavBar.classList.add('hidden');
+          subnavBar.innerHTML = '';
+        } else {
+          subnavBar.classList.remove('hidden');
+          subnavBar.innerHTML = items.map(([k, lbl]) =>
+            `<button class="nav-btn ${state.tab === k ? 'active' : ''}" title="${esc(lbl)}" onclick="goTab('${k}')">${esc(lbl)}</button>`
+          ).join('');
+        }
+      }
+      syncSuiteMenuUi();
 
       const main = document.getElementById('mainContent');
       switch (state.tab) {
+        case 'accudesk_dashboard': main.innerHTML = viewAccuDeskDashboard(); break;
+        case 'attendance_main': main.innerHTML = viewAttendance(); break;
+        case 'transport_main': main.innerHTML = viewTransportBills(); break;
+        case 'damage_main': main.innerHTML = viewDamageRepacking(); break;
+        case 'dcc_main': main.innerHTML = viewDccApplications(); break;
+        case 'honorarium_main': main.innerHTML = viewDoctorHonorarium(); break;
         case 'delivery_dashboard': main.innerHTML = viewDeliveryDashboard(); break;
         case 'delivery_entry': main.innerHTML = viewDeliveryEntry(); break;
         case 'delivery_history': main.innerHTML = viewDeliveryHistory(false); break;
@@ -4185,7 +4415,8 @@
       'lunchBills','cleanBills','dinnerBills','hsabBills',
       'convBills','convIous','convLocations','convTypes','convSettings',
       'banks','bankDeposits',
-      'bills','categories','particulars','reportEntries','reports','topSheets','uploads'
+      'bills','categories','particulars','reportEntries','reports','topSheets','uploads',
+      'attendanceRecords','transportBills','damageRepackings','dccApplications','doctorHonorariums'
     ];
     async function exportAllJson() {
       const payload = { exportedAt: new Date().toISOString(), project: FIREBASE_CONFIG.projectId, data: {} };
@@ -7738,6 +7969,767 @@
           </table></div>
         </div>
       </div>`;
+    }
+
+    // ---- AccuDesk Unified Operations Dashboard & 5 New Modules ----
+    function modIconSvg(name, color) {
+      const icons = {
+        attendance: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="m9 16 2 2 4-4"/></svg>`,
+        bank: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h18M5 10v8M9 10v8M15 10v8M19 10v8M2 20h20M12 3l9 5H3z"/></svg>`,
+        conveyance: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14v-5l-2-5H7l-2 5z"/><circle cx="7.5" cy="17" r="2"/><circle cx="16.5" cy="17" r="2"/></svg>`,
+        delivery: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="5" width="14" height="11" rx="2"/><path d="M15 9h4l3 3v4h-7z"/><circle cx="5.5" cy="18" r="2"/><circle cx="18.5" cy="18" r="2"/></svg>`,
+        dcc: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 15l2 2 4-4"/></svg>`,
+        depot: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-6 9 6v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg>`,
+        honorarium: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 13-3"/><path d="M19 13v6M16 16h6"/></svg>`,
+        damage: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>`,
+        office: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>`,
+        transport: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="14" rx="3"/><path d="M4 11h16M8 17v2M16 17v2"/></svg>`,
+        setting: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.11H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+      };
+      return icons[name] || icons.dashboard;
+    }
+
+    function viewAccuDeskDashboard() {
+      const ym = state.globalMonth || '';
+      const lbl = monthLabel(ym);
+      const activeDepot = getActiveDepot();
+      const today = todayIso();
+
+      const mBank = state.bankDeposits.filter(d => inMonth(d.date, ym)).reduce((s, d) => s + Number(d.amount || 0), 0);
+      const mDeliv = state.bills.filter(b => b.status !== 'draft' && inMonth(getBillDateStr(b), ym)).reduce((s, b) => s + Number(b.totalAmount || 0), 0);
+      const mOffice =
+        state.lunchBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.amount || 0), 0) +
+        state.cleanBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.amount || 0), 0) +
+        state.dinnerBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.total || 0), 0) +
+        state.hsabBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.total || 0), 0);
+      const mConv = state.convBills.filter(b => inMonth(b.billDate, ym)).reduce((s, b) => s + Number(b.total || 0), 0);
+      const mDepotDeb = state.depotBills.filter(b => (!ym || b.month === ym) && b.type !== 'Credit').reduce((s, b) => s + Number(b.amount || 0), 0);
+      const mTransport = state.transportBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.total || b.amount || 0), 0);
+      const mHonorarium = state.doctorHonorariums.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.amount || 0), 0);
+      const mDamage = state.damageRepackings.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.repackCost || 0), 0);
+      const totalExpense = mDeliv + mOffice + mConv + mDepotDeb + mTransport + mHonorarium + mDamage;
+
+      const userList = Object.values(state.users || {}).filter(u => u && u.isActive !== false);
+      const todayAtt = state.attendanceRecords.filter(a => a.date === today);
+      const presentToday = todayAtt.filter(a => a.status === 'Present' || a.status === 'Late').length;
+      const absentToday = todayAtt.filter(a => a.status === 'Absent').length;
+      const leaveToday = todayAtt.filter(a => a.status === 'Leave').length;
+      const attPct = todayAtt.length ? Math.round((presentToday / todayAtt.length) * 100) : 0;
+
+      const pendingDeliv = state.bills.filter(b => b.status === 'red' || b.status === 'orange').length;
+      const pendingDepot = state.depotBills.filter(b => !b.checked).length;
+      const pendingDcc = state.dccApplications.filter(a => (a.status || 'Pending') === 'Pending').length;
+      const pendingTrans = state.transportBills.filter(t => (t.status || 'Pending') === 'Pending').length;
+      const pendingHon = state.doctorHonorariums.filter(h => (h.status || 'Pending') === 'Pending').length;
+      const totalPending = pendingDeliv + pendingDepot + pendingDcc + pendingTrans + pendingHon;
+
+      const modules = [
+        { key: 'attendance', label: 'Attendance', sub: `${presentToday} Present Today`, bg: '#DBEAFE', fg: '#1D4ED8' },
+        { key: 'bank', label: 'Bank Deposit', sub: `৳${money(mBank)}`, bg: '#D1FAE5', fg: '#047857' },
+        { key: 'conveyance', label: 'Conveyance Bill', sub: `${state.convBills.length} Bills`, bg: '#EDE9FE', fg: '#6D28D9' },
+        { key: 'delivery', label: 'Delivery Bill', sub: `${state.bills.length} Bills`, bg: '#DCFCE7', fg: '#15803D' },
+        { key: 'dcc', label: 'DCC Application', sub: `${state.dccApplications.length} Apps`, bg: '#FFEDD5', fg: '#C2410C' },
+        { key: 'depot', label: 'Depot Bill', sub: `${state.depotBills.length} Items`, bg: '#CCFBF1', fg: '#0F766E' },
+        { key: 'honorarium', label: 'Doctor Honorarium', sub: `${state.doctorHonorariums.length} Vouchers`, bg: '#FCE7F3', fg: '#BE185D' },
+        { key: 'damage', label: 'Damage & Repacking', sub: `${state.damageRepackings.length} Logs`, bg: '#F3E8FF', fg: '#7E22CE' },
+        { key: 'office', label: 'Lunch Bills', sub: `৳${money(mOffice)}`, bg: '#ECFCCB', fg: '#4D7C0F' },
+        { key: 'transport', label: 'Transport Bill', sub: `${state.transportBills.length} Bills`, bg: '#E0F2FE', fg: '#0369A1' },
+        { key: 'setting', label: 'Setting', sub: `${state.depots.length} Depots`, bg: '#F1F5F9', fg: '#334155' },
+      ];
+
+      const txFeed = [
+        ...state.bankDeposits.slice(0, 6).map(d => ({ date: d.date, mod: 'Bank Deposit', desc: d.bankName || 'Deposit', amt: Number(d.amount || 0), status: 'Deposited', pill: 'pill-green', ts: Number(d.timestamp || 0), go: 'bank' })),
+        ...state.transportBills.slice(0, 6).map(t => ({ date: t.date, mod: 'Transport', desc: `${t.billNo || ''} ${t.vehicle || ''}`.trim() || 'Transport', amt: Number(t.total || t.amount || 0), status: t.status || 'Pending', pill: t.status === 'Paid' ? 'pill-green' : t.status === 'Approved' ? 'pill-indigo' : 'pill-orange', ts: Number(t.timestamp || 0), go: 'transport' })),
+        ...state.doctorHonorariums.slice(0, 6).map(h => ({ date: h.date, mod: 'Honorarium', desc: h.doctorName || 'Doctor', amt: Number(h.amount || 0), status: h.status || 'Pending', pill: h.status === 'Paid' ? 'pill-green' : 'pill-orange', ts: Number(h.timestamp || 0), go: 'honorarium' })),
+        ...state.bills.filter(b => b.status !== 'draft').slice(0, 6).map(b => ({ date: getBillDateStr(b), mod: 'Delivery', desc: `${b.daName || ''} • ${b.route || ''}`.trim(), amt: Number(b.totalAmount || 0), status: b.status === 'green' ? 'Approved' : b.status === 'orange' ? 'Checked' : 'Pending', pill: b.status === 'green' ? 'pill-green' : b.status === 'orange' ? 'pill-orange' : 'pill-red', ts: Number(b.timestamp || 0), go: 'delivery' })),
+      ].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.ts - a.ts)).slice(0, 7);
+
+      const pendingItems = [
+        pendingDeliv ? { title: `${pendingDeliv} Delivery Bill(s) awaiting approval`, mod: 'delivery', status: 'delivery_history', badge: 'Delivery' } : null,
+        pendingDepot ? { title: `${pendingDepot} Depot Bill(s) unchecked`, mod: 'depot', status: 'depot_bills', badge: 'Depot' } : null,
+        pendingDcc ? { title: `${pendingDcc} DCC Application(s) pending`, mod: 'dcc', status: 'dcc_main', badge: 'DCC' } : null,
+        pendingTrans ? { title: `${pendingTrans} Transport Bill(s) pending`, mod: 'transport', status: 'transport_main', badge: 'Transport' } : null,
+        pendingHon ? { title: `${pendingHon} Doctor Honorarium(s) pending`, mod: 'honorarium', status: 'honorarium_main', badge: 'Honorarium' } : null,
+      ].filter(Boolean);
+
+      return `${monthFilterHtml()}
+      <div class="dash-kpi-row">
+        <div class="dash-kpi" style="background:linear-gradient(135deg,#EFF6FF,#fff);border-color:#BFDBFE;">
+          <div class="dash-kpi-ico" style="background:#2563EB;color:#fff;">৳</div>
+          <div><div style="font-size:12px;color:#475569;font-weight:600;">Bank Deposits (${esc(lbl)})</div><div class="mono" style="font-size:20px;font-weight:800;color:#0B2545;">৳${money(mBank)}</div></div>
+        </div>
+        <div class="dash-kpi" style="background:linear-gradient(135deg,#FEF2F2,#fff);border-color:#FECACA;">
+          <div class="dash-kpi-ico" style="background:#DC2626;color:#fff;">↘</div>
+          <div><div style="font-size:12px;color:#475569;font-weight:600;">Total Expense (${esc(lbl)})</div><div class="mono" style="font-size:20px;font-weight:800;color:#0B2545;">৳${money(totalExpense)}</div></div>
+        </div>
+        <div class="dash-kpi" style="background:linear-gradient(135deg,#ECFDF5,#fff);border-color:#A7F3D0;">
+          <div class="dash-kpi-ico" style="background:#059669;color:#fff;">✓</div>
+          <div><div style="font-size:12px;color:#475569;font-weight:600;">Present Today</div><div class="mono" style="font-size:20px;font-weight:800;color:#0B2545;">${presentToday} <span style="font-size:12px;color:#64748B;">/ ${todayAtt.length || userList.length}</span></div></div>
+        </div>
+        <div class="dash-kpi" style="background:linear-gradient(135deg,#F5F3FF,#fff);border-color:#DDD6FE;">
+          <div class="dash-kpi-ico" style="background:#7C3AED;color:#fff;">👥</div>
+          <div><div style="font-size:12px;color:#475569;font-weight:600;">Active Depot Staff</div><div class="mono" style="font-size:20px;font-weight:800;color:#0B2545;">${userList.length} <span style="font-size:12px;color:#059669;">(${Object.keys(state.onlineUsers || {}).length} live)</span></div></div>
+        </div>
+        <div class="dash-kpi" style="background:linear-gradient(135deg,#FFFBEB,#fff);border-color:#FDE68A;">
+          <div class="dash-kpi-ico" style="background:#D97706;color:#fff;">⏳</div>
+          <div><div style="font-size:12px;color:#475569;font-weight:600;">Pending Approvals</div><div class="mono" style="font-size:20px;font-weight:800;color:#0B2545;">${totalPending}</div></div>
+        </div>
+      </div>
+
+      <div class="dash-ops-wrap">
+        <div class="ops-panel">
+          <div class="ops-panel-hdr">
+            <span>AccuDesk Operations — ${esc(activeDepot.name)} Depot</span>
+            <span style="font-size:12px;font-weight:500;opacity:.85;">11 Modules • Live Sync</span>
+          </div>
+          <div class="ops-grid">
+            ${modules.map(m => `
+              <button type="button" class="mod-tile" onclick="openMenuModule('${m.key}')">
+                <div class="m-ico" style="background:${m.bg};">${modIconSvg(m.key, m.fg)}</div>
+                <div class="m-lbl">${esc(m.label)}</div>
+                <div class="m-sub">${esc(m.sub)}</div>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="ops-panel" style="display:flex;flex-direction:column;">
+          <div class="ops-panel-hdr" style="background:linear-gradient(90deg,#0F766E,#0D9488);">
+            <span>⚡ Quick Actions</span>
+          </div>
+          <div style="padding:12px;display:flex;flex-direction:column;gap:9px;flex:1;">
+            <button class="qa-btn" style="background:#2563EB;" onclick="openMenuModule('attendance')">+ Mark Attendance</button>
+            <button class="qa-btn" style="background:#059669;" onclick="state.suite='delivery';goTab('delivery_entry')">+ New Delivery Bill</button>
+            <button class="qa-btn" style="background:#0D9488;" onclick="state.suite='bank';goTab('bank_entry')">+ Add Bank Deposit</button>
+            <button class="qa-btn" style="background:#7C3AED;" onclick="openMenuModule('transport')">+ New Transport Bill</button>
+            <button class="qa-btn" style="background:#D97706;" onclick="openMenuModule('dcc')">+ DCC Application</button>
+            <button class="qa-btn" style="background:#0B2545;" onclick="printAccuDeskSummary()">🖨 Print Monthly Overview</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="dash-bottom-grid">
+        <div class="card" style="margin-bottom:0;">
+          <div class="toolbar"><h3>Recent Activity</h3><span class="pill pill-indigo">${txFeed.length}</span></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Date</th><th>Module</th><th>Description</th><th class="r">Amount</th><th>Status</th></tr></thead>
+            <tbody>
+              ${txFeed.map(t => `<tr style="cursor:pointer;" onclick="openMenuModule('${t.go}')">
+                <td>${esc(fmtDateDMY(t.date))}</td>
+                <td><strong>${esc(t.mod)}</strong></td>
+                <td>${esc(t.desc)}</td>
+                <td class="r mono">৳${money(t.amt)}</td>
+                <td><span class="pill ${t.pill}">${esc(t.status)}</span></td>
+              </tr>`).join('') || '<tr><td colspan="5" class="c" style="color:#64748B;">No recent transactions yet</td></tr>'}
+            </tbody>
+          </table></div>
+        </div>
+
+        <div class="card" style="margin-bottom:0;">
+          <div class="toolbar">
+            <h3>Today's Attendance (${esc(fmtDateDMY(today))})</h3>
+            <button class="btn btn-outline btn-sm" onclick="openMenuModule('attendance')">Open Register</button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;">
+            <div style="background:#ECFDF5;border-radius:10px;padding:10px;text-align:center;"><div style="font-size:11px;color:#047857;font-weight:700;">Present / Late</div><div class="mono" style="font-size:20px;font-weight:800;color:#065F46;">${presentToday}</div></div>
+            <div style="background:#FEF2F2;border-radius:10px;padding:10px;text-align:center;"><div style="font-size:11px;color:#B91C1C;font-weight:700;">Absent</div><div class="mono" style="font-size:20px;font-weight:800;color:#991B1B;">${absentToday}</div></div>
+            <div style="background:#FFFBEB;border-radius:10px;padding:10px;text-align:center;"><div style="font-size:11px;color:#B45309;font-weight:700;">Leave</div><div class="mono" style="font-size:20px;font-weight:800;color:#92400E;">${leaveToday}</div></div>
+          </div>
+          <div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:13px;font-weight:600;color:#334155;">Today Attendance Rate</span>
+            <strong class="mono" style="font-size:16px;color:#0F766E;">${attPct}%</strong>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:0;">
+          <div class="toolbar"><h3>Pending Approvals</h3><span class="pill ${totalPending ? 'pill-orange' : 'pill-green'}">${totalPending}</span></div>
+          ${pendingItems.length ? pendingItems.map(p => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid #E2E8F0;border-radius:10px;margin-bottom:7px;cursor:pointer;background:#FFFBEB;" onclick="state.suite='${p.mod}';goTab('${p.status}')">
+              <div><span class="pill pill-orange">${esc(p.badge)}</span> <span style="font-size:13px;font-weight:600;margin-left:6px;">${esc(p.title)}</span></div>
+              <span style="font-size:12px;color:#0D9488;font-weight:700;">Open →</span>
+            </div>
+          `).join('') : '<div style="padding:18px;text-align:center;color:#059669;font-weight:600;">All modules are up to date and approved.</div>'}
+        </div>
+      </div>`;
+    }
+
+    function printAccuDeskSummary() {
+      const ym = state.globalMonth || todayIso().slice(0, 7);
+      const depot = getActiveDepot();
+      const rows = [
+        ['Delivery Bills', state.bills.filter(b => b.status !== 'draft' && inMonth(getBillDateStr(b), ym)).length, state.bills.filter(b => b.status !== 'draft' && inMonth(getBillDateStr(b), ym)).reduce((s, b) => s + Number(b.totalAmount || 0), 0)],
+        ['Lunch & Office Bills', state.lunchBills.filter(b => inMonth(b.date, ym)).length + state.cleanBills.filter(b => inMonth(b.date, ym)).length + state.dinnerBills.filter(b => inMonth(b.date, ym)).length + state.hsabBills.filter(b => inMonth(b.date, ym)).length, state.lunchBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.amount || 0), 0) + state.cleanBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.amount || 0), 0) + state.dinnerBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.total || 0), 0) + state.hsabBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.total || 0), 0)],
+        ['Conveyance Bills', state.convBills.filter(b => inMonth(b.billDate, ym)).length, state.convBills.filter(b => inMonth(b.billDate, ym)).reduce((s, b) => s + Number(b.total || 0), 0)],
+        ['Depot Bills (Debit)', state.depotBills.filter(b => (!ym || b.month === ym) && b.type !== 'Credit').length, state.depotBills.filter(b => (!ym || b.month === ym) && b.type !== 'Credit').reduce((s, b) => s + Number(b.amount || 0), 0)],
+        ['Transport Bills', state.transportBills.filter(b => inMonth(b.date, ym)).length, state.transportBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.total || b.amount || 0), 0)],
+        ['Doctor Honorarium', state.doctorHonorariums.filter(b => inMonth(b.date, ym)).length, state.doctorHonorariums.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.amount || 0), 0)],
+        ['Damage & Repacking', state.damageRepackings.filter(b => inMonth(b.date, ym)).length, state.damageRepackings.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.repackCost || 0), 0)],
+        ['Bank Deposits', state.bankDeposits.filter(b => inMonth(b.date, ym)).length, state.bankDeposits.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.amount || 0), 0)],
+      ];
+      const html = `<div class="depot-print-paper">
+        <div class="report-header">
+          <h3>MONICO PHARMA LTD.</h3>
+          <p>${esc(depot.name)} Depot — AccuDesk Monthly Executive Summary</p>
+          <p>Period: ${esc(monthLabel(ym))} • Printed: ${esc(fmtDateDMY(todayIso()))}</p>
+        </div>
+        <table class="report-table">
+          <thead><tr><th>Module</th><th>Entries</th><th class="text-right">Amount (৳)</th></tr></thead>
+          <tbody>${rows.map(([m, c, a]) => `<tr><td class="text-left">${esc(m)}</td><td>${c}</td><td class="text-right">${money(a)}</td></tr>`).join('')}</tbody>
+        </table>
+        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
+      </div>`;
+      openPrintDoc(`AccuDesk Summary ${ym}`, html, false);
+    }
+
+    // ---- 1. ATTENDANCE MODULE ----
+    function viewAttendance() {
+      const ed = state.editingAttendance;
+      const filterDate = state.attendanceFilterDate || todayIso();
+      const staffNames = Array.from(new Set([...DEFAULT_STAFF, ...Object.values(state.users || {}).filter(u => u && u.isActive !== false).map(u => u.name).filter(Boolean)]));
+      const shown = state.attendanceRecords.filter(r => !filterDate || r.date === filterDate);
+      const pres = shown.filter(r => r.status === 'Present' || r.status === 'Late').length;
+      const abs = shown.filter(r => r.status === 'Absent').length;
+      const lve = shown.filter(r => r.status === 'Leave').length;
+      return `<div class="kpi-grid">
+        <div class="kpi" style="border-left-color:#10B981;"><div class="lbl">Present / Late</div><div class="val">${pres}</div></div>
+        <div class="kpi" style="border-left-color:#DC2626;"><div class="lbl">Absent</div><div class="val">${abs}</div></div>
+        <div class="kpi" style="border-left-color:#F59E0B;"><div class="lbl">On Leave</div><div class="val">${lve}</div></div>
+        <div class="kpi" style="border-left-color:#4F46E5;"><div class="lbl">Total Records (${esc(filterDate ? fmtDateDMY(filterDate) : 'All')})</div><div class="val">${shown.length}</div></div>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <div class="toolbar"><h3>${ed ? 'Edit Attendance' : 'Mark Staff Attendance'}</h3>${ed ? '<button class="btn btn-outline btn-sm" onclick="state.editingAttendance=null;render();">Cancel</button>' : ''}</div>
+          <div class="grid">
+            <div><label>Date</label><input id="attDate" type="date" value="${esc(ed ? ed.date : (filterDate || todayIso()))}" /></div>
+            <div><label>Employee Name</label><input id="attName" list="attStaffList" value="${esc(ed ? ed.staffName : '')}" placeholder="Select or type name" />
+              <datalist id="attStaffList">${staffNames.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+            </div>
+            <div><label>Status</label><select id="attStatus">
+              ${['Present','Late','Absent','Leave'].map(s => `<option ${(ed?.status || 'Present') === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select></div>
+            <div><label>Check-In</label><input id="attIn" type="time" value="${esc(ed ? ed.checkIn : '09:00')}" /></div>
+            <div><label>Check-Out</label><input id="attOut" type="time" value="${esc(ed ? ed.checkOut : '17:30')}" /></div>
+            <div><label>Remarks</label><input id="attRem" value="${esc(ed ? ed.remarks : '')}" placeholder="Optional notes" /></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-teal" onclick="saveAttendance()">${ed ? 'Update Record' : 'Save Attendance'}</button>
+            <button class="btn btn-outline btn-sm" onclick="markAllStaffPresentToday()">Mark All Active Staff Present</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="toolbar">
+            <h3>Attendance Register</h3>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <input type="date" value="${esc(filterDate)}" onchange="state.attendanceFilterDate=this.value;render();" style="width:155px;" />
+              <button class="btn btn-outline btn-sm" onclick="state.attendanceFilterDate='${todayIso()}';render();">Today</button>
+              <button class="btn btn-outline btn-sm" onclick="state.attendanceFilterDate='';render();">All</button>
+              <button class="btn btn-primary btn-sm" onclick="printAttendanceSheet()">Print</button>
+            </div>
+          </div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Date</th><th>Staff Name</th><th>In</th><th>Out</th><th>Status</th><th>Remarks</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${shown.map(r => `<tr>
+                <td>${esc(fmtDateDMY(r.date))}</td>
+                <td><strong>${esc(r.staffName)}</strong></td>
+                <td class="mono">${esc(r.checkIn || '-')}</td>
+                <td class="mono">${esc(r.checkOut || '-')}</td>
+                <td><span class="pill ${r.status === 'Present' ? 'pill-green' : r.status === 'Late' ? 'pill-orange' : r.status === 'Leave' ? 'pill-indigo' : 'pill-red'}">${esc(r.status)}</span></td>
+                <td>${esc(r.remarks || '')}</td>
+                <td><div class="row-actions">
+                  <button class="btn btn-outline btn-sm" onclick="editAttendance('${esc(r.id)}')">Edit</button>
+                  <button class="btn btn-danger btn-sm" onclick="deleteAttendance('${esc(r.id)}')">Del</button>
+                </div></td>
+              </tr>`).join('') || '<tr><td colspan="7" class="c" style="color:#64748B;">No attendance records found</td></tr>'}
+            </tbody>
+          </table></div>
+        </div>
+      </div>`;
+    }
+    async function saveAttendance() {
+      const date = document.getElementById('attDate').value;
+      const staffName = document.getElementById('attName').value.trim();
+      const status = document.getElementById('attStatus').value;
+      const checkIn = document.getElementById('attIn').value;
+      const checkOut = document.getElementById('attOut').value;
+      const remarks = document.getElementById('attRem').value.trim();
+      if (!date || !staffName) { toast('Enter date and staff name', true); return; }
+      const payload = { date, staffName, status, checkIn, checkOut, remarks, markedBy: state.currentUser.name, timestamp: Date.now() };
+      try {
+        if (state.editingAttendance) await rtdbUpdate('attendanceRecords/' + state.editingAttendance.id, payload);
+        else await rtdbPush('attendanceRecords', payload);
+        state.editingAttendance = null;
+        await preloadViaRest({ forceRender: true });
+        toast('Attendance saved');
+      } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
+    }
+    async function markAllStaffPresentToday() {
+      const date = document.getElementById('attDate')?.value || todayIso();
+      const users = Object.values(state.users || {}).filter(u => u && u.isActive !== false && u.name);
+      if (!users.length) { toast('No active staff in user list', true); return; }
+      const existingNames = new Set(state.attendanceRecords.filter(r => r.date === date).map(r => r.staffName));
+      let added = 0;
+      try {
+        for (const u of users) {
+          if (existingNames.has(u.name)) continue;
+          await rtdbPush('attendanceRecords', { date, staffName: u.name, status: 'Present', checkIn: '09:00', checkOut: '17:30', remarks: 'Auto-marked', markedBy: state.currentUser.name, timestamp: Date.now() });
+          added++;
+        }
+        await preloadViaRest({ forceRender: true });
+        toast(added ? `Marked ${added} staff present for ${fmtDateDMY(date)}` : 'All active staff already marked for this date');
+      } catch (e) { toast('Failed: ' + cleanErr(e), true); }
+    }
+    function editAttendance(id) { state.editingAttendance = state.attendanceRecords.find(r => r.id === id) || null; render(); }
+    async function deleteAttendance(id) {
+      if (!confirm('Delete attendance record?')) return;
+      await rtdbRemove('attendanceRecords/' + id);
+      await preloadViaRest({ forceRender: true });
+      toast('Deleted');
+    }
+    function printAttendanceSheet() {
+      const filterDate = state.attendanceFilterDate || '';
+      const rows = state.attendanceRecords.filter(r => !filterDate || r.date === filterDate);
+      const depot = getActiveDepot();
+      const html = `<div class="depot-print-paper">
+        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Staff Attendance Sheet (${esc(filterDate ? fmtDateDMY(filterDate) : 'All Dates')})</p></div>
+        <table class="report-table">
+          <thead><tr><th>SL</th><th>Date</th><th>Staff Name</th><th>Check-In</th><th>Check-Out</th><th>Status</th><th>Remarks</th></tr></thead>
+          <tbody>${rows.map((r, i) => `<tr><td>${i+1}</td><td>${esc(fmtDateDMY(r.date))}</td><td class="text-left">${esc(r.staffName)}</td><td>${esc(r.checkIn || '-')}</td><td>${esc(r.checkOut || '-')}</td><td>${esc(r.status)}</td><td class="text-left">${esc(r.remarks || '')}</td></tr>`).join('') || '<tr><td colspan="7">No records</td></tr>'}</tbody>
+        </table>
+        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
+      </div>`;
+      openPrintDoc('Attendance Sheet', html, false);
+    }
+
+    // ---- 2. TRANSPORT BILL MODULE ----
+    function viewTransportBills() {
+      const ed = state.editingTransport;
+      const ym = state.globalMonth || '';
+      const shown = state.transportBills.filter(b => inMonth(b.date, ym));
+      const total = shown.reduce((s, b) => s + Number(b.total || b.amount || 0), 0);
+      return `${monthFilterHtml()}
+      <div class="kpi-grid">
+        <div class="kpi" style="border-left-color:#0284C7;"><div class="lbl">Transport Bills</div><div class="val">${shown.length}</div></div>
+        <div class="kpi" style="border-left-color:#0D9488;"><div class="lbl">Total Freight &amp; Labour</div><div class="val">৳${money(total)}</div></div>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <div class="toolbar"><h3>${ed ? 'Edit Transport Bill' : 'New Transport Bill'}</h3>${ed ? '<button class="btn btn-outline btn-sm" onclick="state.editingTransport=null;render();">Cancel</button>' : ''}</div>
+          <div class="grid">
+            <div><label>Date</label><input id="trDate" type="date" value="${esc(ed ? ed.date : todayIso())}" /></div>
+            <div><label>Bill / LR No</label><input id="trNo" value="${esc(ed ? ed.billNo : 'TR-' + String(state.transportBills.length + 1).padStart(3, '0'))}" /></div>
+            <div><label>Carrier / Vehicle</label><input id="trVehicle" value="${esc(ed ? ed.vehicle : '')}" placeholder="e.g., Covered Van / SA Paribahan" /></div>
+            <div><label>Challan / Invoice</label><input id="trChallan" value="${esc(ed ? ed.challanNo : '')}" placeholder="Challan ref" /></div>
+            <div><label>From</label><input id="trFrom" value="${esc(ed ? ed.from : 'Kushtia')}" /></div>
+            <div><label>To</label><input id="trTo" value="${esc(ed ? ed.to : '')}" placeholder="Destination" /></div>
+            <div><label>Freight Amount</label><input id="trAmt" type="number" value="${esc(ed ? ed.amount : 0)}" /></div>
+            <div><label>Labour / Unload</label><input id="trLab" type="number" value="${esc(ed ? ed.labour : 0)}" /></div>
+            <div><label>Status</label><select id="trStatus">${['Pending','Approved','Paid'].map(s => `<option ${(ed?.status || 'Pending') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+          </div>
+          <div style="margin-bottom:10px;"><label>Remarks</label><input id="trRem" value="${esc(ed ? ed.remarks : '')}" /></div>
+          <button class="btn btn-teal" onclick="saveTransportBill()">${ed ? 'Update Bill' : 'Save Transport Bill'}</button>
+        </div>
+        <div class="card">
+          <div class="toolbar"><h3>Transport Bill Register</h3><button class="btn btn-primary btn-sm" onclick="printTransportRegister()">Print Register</button></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Date</th><th>Bill No</th><th>Vehicle / Route</th><th class="r">Freight</th><th class="r">Labour</th><th class="r">Total</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${shown.map(b => `<tr>
+                <td>${esc(fmtDateDMY(b.date))}</td>
+                <td class="mono"><strong>${esc(b.billNo)}</strong></td>
+                <td>${esc(b.vehicle)} <div style="font-size:11px;color:#64748B;">${esc(b.from)} → ${esc(b.to)}</div></td>
+                <td class="r mono">${money(b.amount)}</td>
+                <td class="r mono">${money(b.labour)}</td>
+                <td class="r mono"><strong>${money(b.total)}</strong></td>
+                <td><span class="pill ${b.status === 'Paid' ? 'pill-green' : b.status === 'Approved' ? 'pill-indigo' : 'pill-orange'}">${esc(b.status || 'Pending')}</span></td>
+                <td><div class="row-actions">
+                  <button class="btn btn-primary btn-sm" onclick="printSingleTransport('${esc(b.id)}')">Print</button>
+                  <button class="btn btn-outline btn-sm" onclick="editTransport('${esc(b.id)}')">Edit</button>
+                  <button class="btn btn-danger btn-sm" onclick="deleteTransport('${esc(b.id)}')">Del</button>
+                </div></td>
+              </tr>`).join('') || '<tr><td colspan="8" class="c" style="color:#64748B;">No transport bills</td></tr>'}
+            </tbody>
+          </table></div>
+        </div>
+      </div>`;
+    }
+    async function saveTransportBill() {
+      const date = document.getElementById('trDate').value;
+      const billNo = document.getElementById('trNo').value.trim();
+      const vehicle = document.getElementById('trVehicle').value.trim();
+      const challanNo = document.getElementById('trChallan').value.trim();
+      const from = document.getElementById('trFrom').value.trim();
+      const to = document.getElementById('trTo').value.trim();
+      const amount = Number(document.getElementById('trAmt').value || 0);
+      const labour = Number(document.getElementById('trLab').value || 0);
+      const total = amount + labour;
+      const status = document.getElementById('trStatus').value;
+      const remarks = document.getElementById('trRem').value.trim();
+      if (!date || !billNo || !vehicle) { toast('Date, Bill No, and Vehicle are required', true); return; }
+      const payload = { date, billNo, vehicle, challanNo, from, to, amount, labour, total, status, remarks, enteredBy: state.currentUser.name, timestamp: Date.now() };
+      try {
+        if (state.editingTransport) await rtdbUpdate('transportBills/' + state.editingTransport.id, payload);
+        else await rtdbPush('transportBills', payload);
+        state.editingTransport = null;
+        await preloadViaRest({ forceRender: true });
+        toast('Transport bill saved');
+      } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
+    }
+    function editTransport(id) { state.editingTransport = state.transportBills.find(b => b.id === id) || null; render(); }
+    async function deleteTransport(id) {
+      if (!confirm('Delete transport bill?')) return;
+      await rtdbRemove('transportBills/' + id);
+      await preloadViaRest({ forceRender: true });
+      toast('Deleted');
+    }
+    function printSingleTransport(id) {
+      const b = state.transportBills.find(x => x.id === id);
+      if (!b) return;
+      const depot = getActiveDepot();
+      const html = `<div class="depot-print-paper">
+        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — TRANSPORT BILL VOUCHER</p></div>
+        <div class="report-meta"><span>Bill No: ${esc(b.billNo)}</span><span>Date: ${esc(fmtDateDMY(b.date))}</span></div>
+        <table class="report-table">
+          <tbody>
+            <tr><th>Carrier / Vehicle</th><td class="text-left">${esc(b.vehicle)}</td><th>Challan No</th><td class="text-left">${esc(b.challanNo || '-')}</td></tr>
+            <tr><th>Route</th><td class="text-left" colspan="3">${esc(b.from)} → ${esc(b.to)}</td></tr>
+            <tr><th>Freight Amount</th><td class="text-right">৳${money(b.amount)}</td><th>Labour / Unload</th><td class="text-right">৳${money(b.labour)}</td></tr>
+            <tr><th>Total Payable</th><td class="text-right"><strong>৳${money(b.total)}</strong></td><th>Status</th><td>${esc(b.status)}</td></tr>
+            <tr><th>In Words</th><td class="text-left" colspan="3">${esc(numberToWords(b.total))} Taka Only</td></tr>
+            <tr><th>Remarks</th><td class="text-left" colspan="3">${esc(b.remarks || '-')}</td></tr>
+          </tbody>
+        </table>
+        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
+      </div>`;
+      openPrintDoc(`Transport ${b.billNo}`, html, false);
+    }
+    function printTransportRegister() {
+      const shown = state.transportBills.filter(b => inMonth(b.date, state.globalMonth));
+      const depot = getActiveDepot();
+      const tot = shown.reduce((s, b) => s + Number(b.total || 0), 0);
+      const html = `<div class="depot-print-paper">
+        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Transport Bill Register (${esc(monthLabel(state.globalMonth))})</p></div>
+        <table class="report-table">
+          <thead><tr><th>SL</th><th>Date</th><th>Bill No</th><th>Vehicle</th><th>Route</th><th class="text-right">Total (৳)</th><th>Status</th></tr></thead>
+          <tbody>${shown.map((b, i) => `<tr><td>${i+1}</td><td>${esc(fmtDateDMY(b.date))}</td><td>${esc(b.billNo)}</td><td class="text-left">${esc(b.vehicle)}</td><td class="text-left">${esc(b.from)} → ${esc(b.to)}</td><td class="text-right">${money(b.total)}</td><td>${esc(b.status)}</td></tr>`).join('') || '<tr><td colspan="7">No records</td></tr>'}</tbody>
+          <tfoot><tr><th colspan="5" class="text-right">Total</th><th class="text-right">৳${money(tot)}</th><th></th></tr></tfoot>
+        </table>
+        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
+      </div>`;
+      openPrintDoc('Transport Register', html, false);
+    }
+
+    // ---- 3. DAMAGE & REPACKING MODULE ----
+    function viewDamageRepacking() {
+      const ed = state.editingDamage;
+      const ym = state.globalMonth || '';
+      const shown = state.damageRepackings.filter(d => inMonth(d.date, ym));
+      const totLoss = shown.reduce((s, d) => s + Number(d.damageValue || 0), 0);
+      const totCost = shown.reduce((s, d) => s + Number(d.repackCost || 0), 0);
+      return `${monthFilterHtml()}
+      <div class="kpi-grid">
+        <div class="kpi" style="border-left-color:#7E22CE;"><div class="lbl">Damage / Repack Entries</div><div class="val">${shown.length}</div></div>
+        <div class="kpi" style="border-left-color:#DC2626;"><div class="lbl">Damage Value</div><div class="val">৳${money(totLoss)}</div></div>
+        <div class="kpi" style="border-left-color:#0D9488;"><div class="lbl">Repacking Cost</div><div class="val">৳${money(totCost)}</div></div>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <div class="toolbar"><h3>${ed ? 'Edit Damage / Repacking' : 'New Damage & Repacking Entry'}</h3>${ed ? '<button class="btn btn-outline btn-sm" onclick="state.editingDamage=null;render();">Cancel</button>' : ''}</div>
+          <div class="grid">
+            <div><label>Date</label><input id="dmDate" type="date" value="${esc(ed ? ed.date : todayIso())}" /></div>
+            <div><label>Ref No</label><input id="dmRef" value="${esc(ed ? ed.refNo : 'DR-' + String(state.damageRepackings.length + 1).padStart(3, '0'))}" /></div>
+            <div><label>Product / Item</label><input id="dmProd" value="${esc(ed ? ed.productName : '')}" placeholder="Medicine / Carton item" /></div>
+            <div><label>Batch No</label><input id="dmBatch" value="${esc(ed ? ed.batchNo : '')}" placeholder="Batch / Lot" /></div>
+            <div><label>Qty</label><input id="dmQty" type="number" value="${esc(ed ? ed.qty : 1)}" /></div>
+            <div><label>Damage Value (৳)</label><input id="dmVal" type="number" value="${esc(ed ? ed.damageValue : 0)}" /></div>
+            <div><label>Repacking Cost (৳)</label><input id="dmCost" type="number" value="${esc(ed ? ed.repackCost : 0)}" /></div>
+            <div><label>Status</label><select id="dmStatus">${['Reported','Repacked','Settled'].map(s => `<option ${(ed?.status || 'Reported') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+          </div>
+          <div style="margin-bottom:10px;"><label>Reason / Remarks</label><input id="dmReason" value="${esc(ed ? ed.reason : '')}" placeholder="Reason for damage or repacking details" /></div>
+          <button class="btn btn-teal" onclick="saveDamageRepacking()">${ed ? 'Update Entry' : 'Save Entry'}</button>
+        </div>
+        <div class="card">
+          <div class="toolbar"><h3>Damage &amp; Repacking Log</h3><button class="btn btn-primary btn-sm" onclick="printDamageReport()">Print Report</button></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Date</th><th>Ref</th><th>Product / Batch</th><th class="r">Qty</th><th class="r">Damage ৳</th><th class="r">Repack ৳</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${shown.map(d => `<tr>
+                <td>${esc(fmtDateDMY(d.date))}</td>
+                <td class="mono">${esc(d.refNo)}</td>
+                <td><strong>${esc(d.productName)}</strong><div style="font-size:11px;color:#64748B;">Batch: ${esc(d.batchNo || '-')}</div></td>
+                <td class="r mono">${d.qty || 0}</td>
+                <td class="r mono">${money(d.damageValue)}</td>
+                <td class="r mono">${money(d.repackCost)}</td>
+                <td><span class="pill ${d.status === 'Settled' ? 'pill-green' : d.status === 'Repacked' ? 'pill-indigo' : 'pill-red'}">${esc(d.status || 'Reported')}</span></td>
+                <td><div class="row-actions">
+                  <button class="btn btn-outline btn-sm" onclick="editDamage('${esc(d.id)}')">Edit</button>
+                  <button class="btn btn-danger btn-sm" onclick="deleteDamage('${esc(d.id)}')">Del</button>
+                </div></td>
+              </tr>`).join('') || '<tr><td colspan="8" class="c" style="color:#64748B;">No damage/repacking entries</td></tr>'}
+            </tbody>
+          </table></div>
+        </div>
+      </div>`;
+    }
+    async function saveDamageRepacking() {
+      const date = document.getElementById('dmDate').value;
+      const refNo = document.getElementById('dmRef').value.trim();
+      const productName = document.getElementById('dmProd').value.trim();
+      const batchNo = document.getElementById('dmBatch').value.trim();
+      const qty = Number(document.getElementById('dmQty').value || 0);
+      const damageValue = Number(document.getElementById('dmVal').value || 0);
+      const repackCost = Number(document.getElementById('dmCost').value || 0);
+      const status = document.getElementById('dmStatus').value;
+      const reason = document.getElementById('dmReason').value.trim();
+      if (!date || !productName) { toast('Date and Product Name are required', true); return; }
+      const payload = { date, refNo, productName, batchNo, qty, damageValue, repackCost, status, reason, enteredBy: state.currentUser.name, timestamp: Date.now() };
+      try {
+        if (state.editingDamage) await rtdbUpdate('damageRepackings/' + state.editingDamage.id, payload);
+        else await rtdbPush('damageRepackings', payload);
+        state.editingDamage = null;
+        await preloadViaRest({ forceRender: true });
+        toast('Damage & Repacking saved');
+      } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
+    }
+    function editDamage(id) { state.editingDamage = state.damageRepackings.find(d => d.id === id) || null; render(); }
+    async function deleteDamage(id) {
+      if (!confirm('Delete this entry?')) return;
+      await rtdbRemove('damageRepackings/' + id);
+      await preloadViaRest({ forceRender: true });
+      toast('Deleted');
+    }
+    function printDamageReport() {
+      const shown = state.damageRepackings.filter(d => inMonth(d.date, state.globalMonth));
+      const depot = getActiveDepot();
+      const html = `<div class="depot-print-paper">
+        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Damage &amp; Repacking Report (${esc(monthLabel(state.globalMonth))})</p></div>
+        <table class="report-table">
+          <thead><tr><th>SL</th><th>Date</th><th>Ref</th><th>Product</th><th>Batch</th><th>Qty</th><th class="text-right">Damage Value</th><th class="text-right">Repack Cost</th><th>Status</th></tr></thead>
+          <tbody>${shown.map((d, i) => `<tr><td>${i+1}</td><td>${esc(fmtDateDMY(d.date))}</td><td>${esc(d.refNo)}</td><td class="text-left">${esc(d.productName)}</td><td>${esc(d.batchNo || '-')}</td><td>${d.qty}</td><td class="text-right">${money(d.damageValue)}</td><td class="text-right">${money(d.repackCost)}</td><td>${esc(d.status)}</td></tr>`).join('') || '<tr><td colspan="9">No entries</td></tr>'}</tbody>
+        </table>
+        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
+      </div>`;
+      openPrintDoc('Damage & Repacking Report', html, false);
+    }
+
+    // ---- 4. DCC APPLICATION MODULE ----
+    function viewDccApplications() {
+      const ed = state.editingDcc;
+      const ym = state.globalMonth || '';
+      const shown = state.dccApplications.filter(a => inMonth(a.date, ym));
+      const totReq = shown.reduce((s, a) => s + Number(a.requestedAmount || 0), 0);
+      const totApp = shown.reduce((s, a) => s + Number(a.approvedAmount || 0), 0);
+      return `${monthFilterHtml()}
+      <div class="kpi-grid">
+        <div class="kpi" style="border-left-color:#EA580C;"><div class="lbl">DCC Applications</div><div class="val">${shown.length}</div></div>
+        <div class="kpi" style="border-left-color:#6366F1;"><div class="lbl">Requested Total</div><div class="val">৳${money(totReq)}</div></div>
+        <div class="kpi" style="border-left-color:#10B981;"><div class="lbl">Approved Total</div><div class="val">৳${money(totApp)}</div></div>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <div class="toolbar"><h3>${ed ? 'Edit DCC Application' : 'New DCC Application'}</h3>${ed ? '<button class="btn btn-outline btn-sm" onclick="state.editingDcc=null;render();">Cancel</button>' : ''}</div>
+          <div class="grid">
+            <div><label>Date</label><input id="dccDate" type="date" value="${esc(ed ? ed.date : todayIso())}" /></div>
+            <div><label>Application No</label><input id="dccNo" value="${esc(ed ? ed.appNo : 'DCC-' + String(state.dccApplications.length + 1).padStart(3, '0'))}" /></div>
+            <div><label>Applicant / MPO</label><input id="dccApplicant" value="${esc(ed ? ed.applicant : '')}" placeholder="Applicant name & territory" /></div>
+            <div><label>Doctor / Party Name</label><input id="dccDoctor" value="${esc(ed ? ed.partyName : '')}" placeholder="Doctor / Institution" /></div>
+            <div><label>Requested Amount (৳)</label><input id="dccReq" type="number" value="${esc(ed ? ed.requestedAmount : 0)}" /></div>
+            <div><label>Approved Amount (৳)</label><input id="dccApp" type="number" value="${esc(ed ? ed.approvedAmount : 0)}" /></div>
+            <div><label>Status</label><select id="dccStatus">${['Pending','Approved','Rejected'].map(s => `<option ${(ed?.status || 'Pending') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+          </div>
+          <div style="margin-bottom:10px;"><label>Subject / Purpose</label><input id="dccSub" value="${esc(ed ? ed.subject : '')}" placeholder="DCC sponsorship / support purpose" /></div>
+          <button class="btn btn-teal" onclick="saveDccApplication()">${ed ? 'Update Application' : 'Submit Application'}</button>
+        </div>
+        <div class="card">
+          <div class="toolbar"><h3>DCC Applications</h3><button class="btn btn-primary btn-sm" onclick="printDccRegister()">Print Register</button></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Date</th><th>App No</th><th>Applicant / Doctor</th><th class="r">Requested</th><th class="r">Approved</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${shown.map(a => `<tr>
+                <td>${esc(fmtDateDMY(a.date))}</td>
+                <td class="mono"><strong>${esc(a.appNo)}</strong></td>
+                <td><strong>${esc(a.applicant)}</strong><div style="font-size:11px;color:#64748B;">${esc(a.partyName || '')}</div></td>
+                <td class="r mono">${money(a.requestedAmount)}</td>
+                <td class="r mono">${money(a.approvedAmount)}</td>
+                <td><span class="pill ${a.status === 'Approved' ? 'pill-green' : a.status === 'Rejected' ? 'pill-red' : 'pill-orange'}">${esc(a.status || 'Pending')}</span></td>
+                <td><div class="row-actions">
+                  ${a.status === 'Pending' ? `<button class="btn btn-success btn-sm" onclick="approveDcc('${esc(a.id)}')">Approve</button>` : ''}
+                  <button class="btn btn-outline btn-sm" onclick="editDcc('${esc(a.id)}')">Edit</button>
+                  <button class="btn btn-danger btn-sm" onclick="deleteDcc('${esc(a.id)}')">Del</button>
+                </div></td>
+              </tr>`).join('') || '<tr><td colspan="7" class="c" style="color:#64748B;">No DCC applications</td></tr>'}
+            </tbody>
+          </table></div>
+        </div>
+      </div>`;
+    }
+    async function saveDccApplication() {
+      const date = document.getElementById('dccDate').value;
+      const appNo = document.getElementById('dccNo').value.trim();
+      const applicant = document.getElementById('dccApplicant').value.trim();
+      const partyName = document.getElementById('dccDoctor').value.trim();
+      const requestedAmount = Number(document.getElementById('dccReq').value || 0);
+      const approvedAmount = Number(document.getElementById('dccApp').value || 0);
+      const status = document.getElementById('dccStatus').value;
+      const subject = document.getElementById('dccSub').value.trim();
+      if (!date || !applicant) { toast('Date and Applicant are required', true); return; }
+      const payload = { date, appNo, applicant, partyName, requestedAmount, approvedAmount, status, subject, enteredBy: state.currentUser.name, timestamp: Date.now() };
+      try {
+        if (state.editingDcc) await rtdbUpdate('dccApplications/' + state.editingDcc.id, payload);
+        else await rtdbPush('dccApplications', payload);
+        state.editingDcc = null;
+        await preloadViaRest({ forceRender: true });
+        toast('DCC application saved');
+      } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
+    }
+    async function approveDcc(id) {
+      const a = state.dccApplications.find(x => x.id === id);
+      if (!a) return;
+      await rtdbUpdate('dccApplications/' + id, { status: 'Approved', approvedAmount: Number(a.approvedAmount || a.requestedAmount || 0), approvedBy: state.currentUser.name });
+      await preloadViaRest({ forceRender: true });
+      toast('DCC Application Approved');
+    }
+    function editDcc(id) { state.editingDcc = state.dccApplications.find(a => a.id === id) || null; render(); }
+    async function deleteDcc(id) {
+      if (!confirm('Delete DCC application?')) return;
+      await rtdbRemove('dccApplications/' + id);
+      await preloadViaRest({ forceRender: true });
+      toast('Deleted');
+    }
+    function printDccRegister() {
+      const shown = state.dccApplications.filter(a => inMonth(a.date, state.globalMonth));
+      const depot = getActiveDepot();
+      const html = `<div class="depot-print-paper">
+        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — DCC Application Register (${esc(monthLabel(state.globalMonth))})</p></div>
+        <table class="report-table">
+          <thead><tr><th>SL</th><th>Date</th><th>App No</th><th>Applicant</th><th>Doctor / Party</th><th class="text-right">Requested</th><th class="text-right">Approved</th><th>Status</th></tr></thead>
+          <tbody>${shown.map((a, i) => `<tr><td>${i+1}</td><td>${esc(fmtDateDMY(a.date))}</td><td>${esc(a.appNo)}</td><td class="text-left">${esc(a.applicant)}</td><td class="text-left">${esc(a.partyName || '')}</td><td class="text-right">${money(a.requestedAmount)}</td><td class="text-right">${money(a.approvedAmount)}</td><td>${esc(a.status)}</td></tr>`).join('') || '<tr><td colspan="8">No entries</td></tr>'}</tbody>
+        </table>
+        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
+      </div>`;
+      openPrintDoc('DCC Application Register', html, false);
+    }
+
+    // ---- 5. DOCTOR HONORARIUM MODULE ----
+    function viewDoctorHonorarium() {
+      const ed = state.editingHonorarium;
+      const ym = state.globalMonth || '';
+      const shown = state.doctorHonorariums.filter(h => inMonth(h.date, ym));
+      const total = shown.reduce((s, h) => s + Number(h.amount || 0), 0);
+      const paid = shown.filter(h => h.status === 'Paid').reduce((s, h) => s + Number(h.amount || 0), 0);
+      return `${monthFilterHtml()}
+      <div class="kpi-grid">
+        <div class="kpi" style="border-left-color:#BE185D;"><div class="lbl">Honorarium Vouchers</div><div class="val">${shown.length}</div></div>
+        <div class="kpi" style="border-left-color:#6366F1;"><div class="lbl">Total Amount</div><div class="val">৳${money(total)}</div></div>
+        <div class="kpi" style="border-left-color:#10B981;"><div class="lbl">Paid</div><div class="val">৳${money(paid)}</div></div>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <div class="toolbar"><h3>${ed ? 'Edit Doctor Honorarium' : 'New Doctor Honorarium'}</h3>${ed ? '<button class="btn btn-outline btn-sm" onclick="state.editingHonorarium=null;render();">Cancel</button>' : ''}</div>
+          <div class="grid">
+            <div><label>Date</label><input id="dhDate" type="date" value="${esc(ed ? ed.date : todayIso())}" /></div>
+            <div><label>Voucher No</label><input id="dhNo" value="${esc(ed ? ed.voucherNo : 'DH-' + String(state.doctorHonorariums.length + 1).padStart(3, '0'))}" /></div>
+            <div><label>Doctor Name</label><input id="dhDoc" value="${esc(ed ? ed.doctorName : '')}" placeholder="Dr. Full Name" /></div>
+            <div><label>Specialty / Degree</label><input id="dhSpec" value="${esc(ed ? ed.specialty : '')}" placeholder="MBBS, FCPS..." /></div>
+            <div><label>Territory / Chamber</label><input id="dhTer" value="${esc(ed ? ed.territory : '')}" placeholder="Chamber / Territory" /></div>
+            <div><label>Program / Purpose</label><input id="dhPurp" value="${esc(ed ? ed.purpose : '')}" placeholder="CME / Clinical Meeting" /></div>
+            <div><label>Amount (৳)</label><input id="dhAmt" type="number" value="${esc(ed ? ed.amount : 0)}" /></div>
+            <div><label>Payment Mode</label><select id="dhMode">${['Cash','Cheque','Bank Transfer'].map(s => `<option ${(ed?.paymentMode || 'Cash') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+            <div><label>Status</label><select id="dhStatus">${['Pending','Paid'].map(s => `<option ${(ed?.status || 'Pending') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+          </div>
+          <div style="margin-bottom:10px;"><label>Remarks</label><input id="dhRem" value="${esc(ed ? ed.remarks : '')}" /></div>
+          <button class="btn btn-teal" onclick="saveDoctorHonorarium()">${ed ? 'Update Honorarium' : 'Save Honorarium'}</button>
+        </div>
+        <div class="card">
+          <div class="toolbar"><h3>Doctor Honorarium Register</h3><button class="btn btn-primary btn-sm" onclick="printHonorariumRegister()">Print Summary</button></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Date</th><th>Voucher</th><th>Doctor / Territory</th><th class="r">Amount</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${shown.map(h => `<tr>
+                <td>${esc(fmtDateDMY(h.date))}</td>
+                <td class="mono">${esc(h.voucherNo)}</td>
+                <td><strong>${esc(h.doctorName)}</strong><div style="font-size:11px;color:#64748B;">${esc(h.specialty || '')} ${h.territory ? '• ' + esc(h.territory) : ''}</div></td>
+                <td class="r mono"><strong>${money(h.amount)}</strong></td>
+                <td><span class="pill ${h.status === 'Paid' ? 'pill-green' : 'pill-orange'}">${esc(h.status || 'Pending')}</span></td>
+                <td><div class="row-actions">
+                  ${h.status !== 'Paid' ? `<button class="btn btn-success btn-sm" onclick="markHonorariumPaid('${esc(h.id)}')">Pay</button>` : ''}
+                  <button class="btn btn-primary btn-sm" onclick="printSingleHonorarium('${esc(h.id)}')">Print</button>
+                  <button class="btn btn-outline btn-sm" onclick="editHonorarium('${esc(h.id)}')">Edit</button>
+                  <button class="btn btn-danger btn-sm" onclick="deleteHonorarium('${esc(h.id)}')">Del</button>
+                </div></td>
+              </tr>`).join('') || '<tr><td colspan="6" class="c" style="color:#64748B;">No doctor honorarium records</td></tr>'}
+            </tbody>
+          </table></div>
+        </div>
+      </div>`;
+    }
+    async function saveDoctorHonorarium() {
+      const date = document.getElementById('dhDate').value;
+      const voucherNo = document.getElementById('dhNo').value.trim();
+      const doctorName = document.getElementById('dhDoc').value.trim();
+      const specialty = document.getElementById('dhSpec').value.trim();
+      const territory = document.getElementById('dhTer').value.trim();
+      const purpose = document.getElementById('dhPurp').value.trim();
+      const amount = Number(document.getElementById('dhAmt').value || 0);
+      const paymentMode = document.getElementById('dhMode').value;
+      const status = document.getElementById('dhStatus').value;
+      const remarks = document.getElementById('dhRem').value.trim();
+      if (!date || !doctorName || amount <= 0) { toast('Enter Date, Doctor Name, and valid Amount', true); return; }
+      const payload = { date, voucherNo, doctorName, specialty, territory, purpose, amount, paymentMode, status, remarks, enteredBy: state.currentUser.name, timestamp: Date.now() };
+      try {
+        if (state.editingHonorarium) await rtdbUpdate('doctorHonorariums/' + state.editingHonorarium.id, payload);
+        else await rtdbPush('doctorHonorariums', payload);
+        state.editingHonorarium = null;
+        await preloadViaRest({ forceRender: true });
+        toast('Doctor Honorarium saved');
+      } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
+    }
+    async function markHonorariumPaid(id) {
+      await rtdbUpdate('doctorHonorariums/' + id, { status: 'Paid', paidBy: state.currentUser.name });
+      await preloadViaRest({ forceRender: true });
+      toast('Marked as Paid');
+    }
+    function editHonorarium(id) { state.editingHonorarium = state.doctorHonorariums.find(h => h.id === id) || null; render(); }
+    async function deleteHonorarium(id) {
+      if (!confirm('Delete honorarium voucher?')) return;
+      await rtdbRemove('doctorHonorariums/' + id);
+      await preloadViaRest({ forceRender: true });
+      toast('Deleted');
+    }
+    function printSingleHonorarium(id) {
+      const h = state.doctorHonorariums.find(x => x.id === id);
+      if (!h) return;
+      const depot = getActiveDepot();
+      const html = `<div class="depot-print-paper">
+        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — DOCTOR HONORARIUM VOUCHER</p></div>
+        <div class="report-meta"><span>Voucher No: ${esc(h.voucherNo)}</span><span>Date: ${esc(fmtDateDMY(h.date))}</span></div>
+        <table class="report-table">
+          <tbody>
+            <tr><th>Doctor Name</th><td class="text-left">${esc(h.doctorName)}</td><th>Specialty</th><td class="text-left">${esc(h.specialty || '-')}</td></tr>
+            <tr><th>Chamber / Territory</th><td class="text-left">${esc(h.territory || '-')}</td><th>Payment Mode</th><td>${esc(h.paymentMode || 'Cash')}</td></tr>
+            <tr><th>Program / Purpose</th><td class="text-left" colspan="3">${esc(h.purpose || '-')}</td></tr>
+            <tr><th>Honorarium Amount</th><td class="text-right"><strong>৳${money(h.amount)}</strong></td><th>Status</th><td>${esc(h.status)}</td></tr>
+            <tr><th>In Words</th><td class="text-left" colspan="3">${esc(numberToWords(h.amount))} Taka Only</td></tr>
+          </tbody>
+        </table>
+        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Recipient Signature</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
+      </div>`;
+      openPrintDoc(`Honorarium ${h.voucherNo}`, html, false);
+    }
+    function printHonorariumRegister() {
+      const shown = state.doctorHonorariums.filter(h => inMonth(h.date, state.globalMonth));
+      const depot = getActiveDepot();
+      const tot = shown.reduce((s, h) => s + Number(h.amount || 0), 0);
+      const html = `<div class="depot-print-paper">
+        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Doctor Honorarium Register (${esc(monthLabel(state.globalMonth))})</p></div>
+        <table class="report-table">
+          <thead><tr><th>SL</th><th>Date</th><th>Voucher</th><th>Doctor Name</th><th>Territory</th><th class="text-right">Amount</th><th>Status</th></tr></thead>
+          <tbody>${shown.map((h, i) => `<tr><td>${i+1}</td><td>${esc(fmtDateDMY(h.date))}</td><td>${esc(h.voucherNo)}</td><td class="text-left">${esc(h.doctorName)}</td><td class="text-left">${esc(h.territory || '')}</td><td class="text-right">${money(h.amount)}</td><td>${esc(h.status)}</td></tr>`).join('') || '<tr><td colspan="7">No records</td></tr>'}</tbody>
+          <tfoot><tr><th colspan="5" class="text-right">Total</th><th class="text-right">৳${money(tot)}</th><th></th></tr></tfoot>
+        </table>
+        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
+      </div>`;
+      openPrintDoc('Doctor Honorarium Register', html, false);
     }
 
     // ---- Desktop Quit Cleanup (OnlineUsers) & Preload Integration ----

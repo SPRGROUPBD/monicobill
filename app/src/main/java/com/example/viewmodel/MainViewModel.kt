@@ -10,12 +10,15 @@ import com.example.data.SessionManager
 import com.example.model.AppSuite
 import com.example.model.AppTab
 import com.example.model.AppUser
+import com.example.model.AttendanceRecord
 import com.example.model.BankDeposit
 import com.example.model.BankItem
 import com.example.model.CleaningBill
 import com.example.model.ConvBill
 import com.example.model.ConvIou
 import com.example.model.ConvLocation
+import com.example.model.DamageRepacking
+import com.example.model.DccApplication
 import com.example.model.DeletePreviewRow
 import com.example.model.DeliveryBill
 import com.example.model.DepotBillItem
@@ -23,6 +26,7 @@ import com.example.model.DepotCategory
 import com.example.model.DepotConfig
 import com.example.model.DepotParticular
 import com.example.model.DinnerBill
+import com.example.model.DoctorHonorarium
 import com.example.model.ExpenseItem
 import com.example.model.HolidayInfo
 import com.example.model.HsabBill
@@ -31,6 +35,7 @@ import com.example.model.LunchBill
 import com.example.model.OnlineUser
 import com.example.model.SyncState
 import com.example.model.TopSheetReport
+import com.example.model.TransportBill
 import com.example.model.UserRole
 import com.example.util.Formatters
 import kotlinx.coroutines.Job
@@ -98,6 +103,13 @@ data class AppUiState(
   val depotParticulars: List<DepotParticular> = emptyList(),
   val depotBills: List<DepotBillItem> = emptyList(),
 
+  // AccuDesk Operations modules
+  val attendanceRecords: List<AttendanceRecord> = emptyList(),
+  val transportBills: List<TransportBill> = emptyList(),
+  val damageRepackings: List<DamageRepacking> = emptyList(),
+  val dccApplications: List<DccApplication> = emptyList(),
+  val doctorHonorariums: List<DoctorHonorarium> = emptyList(),
+
   // Multi-depot & Setting state
   val depots: List<DepotConfig> = listOf(FirebaseConfig.defaultDepot()),
   val activeDepot: DepotConfig = FirebaseConfig.defaultDepot(),
@@ -162,6 +174,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           }
           return@launch
         }
+        val isOffice = saved.role != UserRole.USER
         _uiState.update {
           it.copy(
             isCheckingSession = false,
@@ -169,7 +182,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             depots = depots,
             activeDepot = resolved,
             selectedDepotFilterId = resolved.id,
-            activeTab = AppTab.DELIVERY_DASHBOARD,
+            activeSuite = if (isOffice) AppSuite.DASHBOARD else AppSuite.DELIVERY,
+            activeTab = if (isOffice) AppTab.ACCU_DASHBOARD else AppTab.DELIVERY_DASHBOARD,
           )
         }
         onAuthenticated(saved, depots)
@@ -218,6 +232,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           depotCategories = if (switched) emptyList() else st.depotCategories,
           depotParticulars = if (switched) emptyList() else st.depotParticulars,
           depotBills = if (switched) emptyList() else st.depotBills,
+          attendanceRecords = if (switched) emptyList() else st.attendanceRecords,
+          transportBills = if (switched) emptyList() else st.transportBills,
+          damageRepackings = if (switched) emptyList() else st.damageRepackings,
+          dccApplications = if (switched) emptyList() else st.dccApplications,
+          doctorHonorariums = if (switched) emptyList() else st.doctorHonorariums,
           editingBill = if (switched) null else st.editingBill,
           prefillIou = if (switched) null else st.prefillIou,
           editingIou = if (switched) null else st.editingIou,
@@ -294,11 +313,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       val depCatRes = repo.fetchDepotCategories()
       val depPartRes = repo.fetchDepotParticulars()
       val depBillsRes = repo.fetchDepotBills()
+      val attRes = repo.fetchAttendanceRecords()
+      val transRes = repo.fetchTransportBills()
+      val dmgRes = repo.fetchDamageRepackings()
+      val dccRes = repo.fetchDccApplications()
+      val honRes = repo.fetchDoctorHonorariums()
       val filterDepot = (depotsRes.getOrDefault(_uiState.value.depots))
         .firstOrNull { it.id == _uiState.value.selectedDepotFilterId }
         ?: _uiState.value.activeDepot
       val depotUsersRes = repo.fetchUsersForDepot(filterDepot)
-      val anyOk = billsRes.isSuccess || iousRes.isSuccess || usersRes.isSuccess || lunchRes.isSuccess || depotsRes.isSuccess
+      val anyOk = billsRes.isSuccess || iousRes.isSuccess || usersRes.isSuccess || lunchRes.isSuccess || depotsRes.isSuccess || attRes.isSuccess
       _uiState.update { st ->
         val updatedDepots = depotsRes.getOrDefault(st.depots)
         val refreshedActive = updatedDepots.firstOrNull { it.id == st.activeDepot.id } ?: st.activeDepot
@@ -325,6 +349,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           depotCategories = depCatRes.getOrDefault(st.depotCategories),
           depotParticulars = depPartRes.getOrDefault(st.depotParticulars),
           depotBills = depBillsRes.getOrDefault(st.depotBills),
+          attendanceRecords = attRes.getOrDefault(st.attendanceRecords),
+          transportBills = transRes.getOrDefault(st.transportBills),
+          damageRepackings = dmgRes.getOrDefault(st.damageRepackings),
+          dccApplications = dccRes.getOrDefault(st.dccApplications),
+          doctorHonorariums = honRes.getOrDefault(st.doctorHonorariums),
         )
       }
     }
@@ -360,13 +389,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       val res = repo.verifyUserLogin(user, lookup.storedCredential, password)
       _uiState.update { st ->
         if (res.isSuccess) {
+          val u = res.getOrThrow()
+          val isOffice = u.role != UserRole.USER
           st.copy(
             isBusy = false,
-            currentUser = res.getOrThrow(),
+            currentUser = u,
             loginLookup = LoginLookupState(),
             loginError = null,
-            activeSuite = AppSuite.DELIVERY,
-            activeTab = AppTab.DELIVERY_DASHBOARD,
+            activeSuite = if (isOffice) AppSuite.DASHBOARD else AppSuite.DELIVERY,
+            activeTab = if (isOffice) AppTab.ACCU_DASHBOARD else AppTab.DELIVERY_DASHBOARD,
           )
         } else {
           st.copy(isBusy = false, loginError = res.exceptionOrNull()?.message ?: "Login failed")
@@ -461,6 +492,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           depotCategories = emptyList(),
           depotParticulars = emptyList(),
           depotBills = emptyList(),
+          attendanceRecords = emptyList(),
+          transportBills = emptyList(),
+          damageRepackings = emptyList(),
+          dccApplications = emptyList(),
+          doctorHonorariums = emptyList(),
           editingBill = null,
           prefillIou = null,
           editingIou = null,
@@ -628,11 +664,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun switchSuite(suite: AppSuite) {
     val defaultTab = when (suite) {
+      AppSuite.DASHBOARD -> AppTab.ACCU_DASHBOARD
+      AppSuite.ATTENDANCE -> AppTab.ATTENDANCE_MAIN
       AppSuite.DELIVERY -> AppTab.DELIVERY_DASHBOARD
       AppSuite.OFFICE -> AppTab.OFFICE_DASHBOARD
       AppSuite.CONVEYANCE -> AppTab.CONV_ENTRY
       AppSuite.BANK -> AppTab.BANK_DASHBOARD
       AppSuite.DEPOT -> AppTab.DEPOT_OVERVIEW
+      AppSuite.TRANSPORT -> AppTab.TRANSPORT_MAIN
+      AppSuite.DAMAGE -> AppTab.DAMAGE_MAIN
+      AppSuite.DCC -> AppTab.DCC_MAIN
+      AppSuite.HONORARIUM -> AppTab.HONORARIUM_MAIN
       AppSuite.SETTING -> AppTab.DEPOT_SETTINGS
     }
     _uiState.update { it.copy(activeSuite = suite, activeTab = defaultTab) }
@@ -1150,6 +1192,139 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       val res = repo.deleteDepotParticular(id)
       if (res.isSuccess) { notifyOk("Particular deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  // ---- ACCUDESK OPERATIONS MODULES ----
+
+  fun saveAttendance(r: AttendanceRecord) {
+    val cur = _uiState.value.currentUser ?: return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveAttendance(r.copy(markedBy = cur.name))
+      if (res.isSuccess) { notifyOk(if (r.id.isBlank()) "Attendance saved" else "Attendance updated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun markAllStaffPresentToday(dateIso: String) {
+    val cur = _uiState.value.currentUser ?: return
+    val staff = _uiState.value.users.filter { it.isActive && it.name.isNotBlank() }
+    if (staff.isEmpty()) {
+      notifyErr(IllegalStateException("No active staff found in Depot Users"))
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val existing = _uiState.value.attendanceRecords.filter { it.date == dateIso }.map { it.staffName }.toSet()
+      var added = 0
+      staff.forEach { u ->
+        if (!existing.contains(u.name)) {
+          val r = AttendanceRecord(
+            date = dateIso,
+            staffName = u.name,
+            status = "Present",
+            checkIn = "09:00",
+            checkOut = "17:30",
+            remarks = "Auto-marked",
+            markedBy = cur.name,
+          )
+          if (repo.saveAttendance(r).isSuccess) added++
+        }
+      }
+      notifyOk(if (added > 0) "Marked $added staff present" else "All active staff already marked")
+      refreshAll()
+    }
+  }
+
+  fun deleteAttendance(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteAttendance(id)
+      if (res.isSuccess) { notifyOk("Attendance deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveTransportBill(b: TransportBill) {
+    val cur = _uiState.value.currentUser ?: return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveTransportBill(b.copy(enteredBy = cur.name))
+      if (res.isSuccess) { notifyOk(if (b.id.isBlank()) "Transport bill saved" else "Transport bill updated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteTransportBill(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteTransportBill(id)
+      if (res.isSuccess) { notifyOk("Transport bill deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveDamageRepacking(d: DamageRepacking) {
+    val cur = _uiState.value.currentUser ?: return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveDamageRepacking(d.copy(enteredBy = cur.name))
+      if (res.isSuccess) { notifyOk(if (d.id.isBlank()) "Damage entry saved" else "Damage entry updated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteDamageRepacking(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteDamageRepacking(id)
+      if (res.isSuccess) { notifyOk("Damage entry deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveDccApplication(a: DccApplication) {
+    val cur = _uiState.value.currentUser ?: return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveDccApplication(a.copy(enteredBy = cur.name))
+      if (res.isSuccess) { notifyOk(if (a.id.isBlank()) "DCC application saved" else "DCC application updated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun approveDccApplication(a: DccApplication) {
+    val cur = _uiState.value.currentUser ?: return
+    viewModelScope.launch {
+      val res = repo.approveDccApplication(a, cur.name)
+      if (res.isSuccess) { notifyOk("DCC application approved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteDccApplication(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteDccApplication(id)
+      if (res.isSuccess) { notifyOk("DCC application deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveDoctorHonorarium(h: DoctorHonorarium) {
+    val cur = _uiState.value.currentUser ?: return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveDoctorHonorarium(h.copy(enteredBy = cur.name))
+      if (res.isSuccess) { notifyOk(if (h.id.isBlank()) "Honorarium saved" else "Honorarium updated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun markHonorariumPaid(id: String) {
+    val cur = _uiState.value.currentUser ?: return
+    viewModelScope.launch {
+      val res = repo.markHonorariumPaid(id, cur.name)
+      if (res.isSuccess) { notifyOk("Marked as Paid"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteDoctorHonorarium(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteDoctorHonorarium(id)
+      if (res.isSuccess) { notifyOk("Honorarium deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
     }
   }
 

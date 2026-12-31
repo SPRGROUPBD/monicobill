@@ -12,15 +12,28 @@ enum class UserRole(val key: String, val label: String, val shortLabel: String) 
 }
 
 enum class AppSuite(val label: String) {
-  DELIVERY("Delivery & IOU"),
-  OFFICE("Office Bills"),
-  CONVEYANCE("Conveyance Bill"),
+  DASHBOARD("Dashboard"),
+  ATTENDANCE("Attendance"),
   BANK("Bank Deposit"),
+  CONVEYANCE("Conveyance Bill"),
+  DELIVERY("Delivery & IOU"),
+  DCC("DCC Application"),
   DEPOT("Depot Bill"),
+  HONORARIUM("Doctor Honorarium"),
+  DAMAGE("Damage & Repacking"),
+  OFFICE("Lunch Bills"),
+  TRANSPORT("Transport Bill"),
   SETTING("Setting"),
 }
 
 enum class AppTab(val label: String, val suite: AppSuite) {
+  ACCU_DASHBOARD("Dashboard", AppSuite.DASHBOARD),
+  ATTENDANCE_MAIN("Attendance", AppSuite.ATTENDANCE),
+  TRANSPORT_MAIN("Transport", AppSuite.TRANSPORT),
+  DAMAGE_MAIN("Damage", AppSuite.DAMAGE),
+  DCC_MAIN("DCC App", AppSuite.DCC),
+  HONORARIUM_MAIN("Honorarium", AppSuite.HONORARIUM),
+
   DELIVERY_DASHBOARD("Home", AppSuite.DELIVERY),
   DELIVERY_ENTRY("Entry", AppSuite.DELIVERY),
   DELIVERY_HISTORY("Bills", AppSuite.DELIVERY),
@@ -367,3 +380,80 @@ data class DepotBillItem(
   val checked: Boolean = false,
   val checkedByName: String = "",
 )
+
+// ---- ACCUDESK OPERATIONS MODULES ----
+
+data class AttendanceRecord(
+  val id: String = "",
+  val date: String = "",
+  val staffName: String = "",
+  val status: String = "Present", // Present, Late, Absent, Leave
+  val checkIn: String = "09:00",
+  val checkOut: String = "17:30",
+  val remarks: String = "",
+  val markedBy: String = "",
+  val timestamp: Long = 0L,
+)
+
+data class TransportBill(
+  val id: String = "",
+  val date: String = "",
+  val billNo: String = "",
+  val vehicle: String = "",
+  val challanNo: String = "",
+  val from: String = "",
+  val to: String = "",
+  val amount: Double = 0.0,
+  val labour: Double = 0.0,
+  val total: Double = 0.0,
+  val status: String = "Pending", // Pending, Approved, Paid
+  val remarks: String = "",
+  val enteredBy: String = "",
+  val timestamp: Long = 0L,
+)
+
+data class DamageRepacking(
+  val id: String = "",
+  val date: String = "",
+  val refNo: String = "",
+  val productName: String = "",
+  val batchNo: String = "",
+  val qty: Int = 1,
+  val damageValue: Double = 0.0,
+  val repackCost: Double = 0.0,
+  val status: String = "Reported", // Reported, Repacked, Settled
+  val reason: String = "",
+  val enteredBy: String = "",
+  val timestamp: Long = 0L,
+)
+
+data class DccApplication(
+  val id: String = "",
+  val date: String = "",
+  val appNo: String = "",
+  val applicant: String = "",
+  val partyName: String = "",
+  val requestedAmount: Double = 0.0,
+  val approvedAmount: Double = 0.0,
+  val status: String = "Pending", // Pending, Approved, Rejected
+  val subject: String = "",
+  val enteredBy: String = "",
+  val timestamp: Long = 0L,
+)
+
+data class DoctorHonorarium(
+  val id: String = "",
+  val date: String = "",
+  val voucherNo: String = "",
+  val doctorName: String = "",
+  val specialty: String = "",
+  val territory: String = "",
+  val purpose: String = "",
+  val amount: Double = 0.0,
+  val paymentMode: String = "Cash",
+  val status: String = "Pending", // Pending, Paid
+  val remarks: String = "",
+  val enteredBy: String = "",
+  val timestamp: Long = 0L,
+)
+

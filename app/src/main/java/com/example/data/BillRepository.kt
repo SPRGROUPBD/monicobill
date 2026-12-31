@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.model.AppUser
+import com.example.model.AttendanceRecord
 import com.example.model.BankDeposit
 import com.example.model.BankItem
 import com.example.model.CleaningBill
@@ -8,6 +9,8 @@ import com.example.model.ConvBill
 import com.example.model.ConvIou
 import com.example.model.ConvLocation
 import com.example.model.ConvRow
+import com.example.model.DamageRepacking
+import com.example.model.DccApplication
 import com.example.model.DeletePreviewRow
 import com.example.model.DeliveryBill
 import com.example.model.DepotBillItem
@@ -15,6 +18,7 @@ import com.example.model.DepotCategory
 import com.example.model.DepotConfig
 import com.example.model.DepotParticular
 import com.example.model.DinnerBill
+import com.example.model.DoctorHonorarium
 import com.example.model.ExpenseItem
 import com.example.model.HolidayInfo
 import com.example.model.HsabBill
@@ -23,6 +27,7 @@ import com.example.model.IouItem
 import com.example.model.LunchBill
 import com.example.model.OnlineUser
 import com.example.model.TopSheetReport
+import com.example.model.TransportBill
 import com.example.model.UserRole
 import com.example.util.Formatters
 import org.json.JSONArray
@@ -1731,4 +1736,260 @@ class BillRepository(
   }
 
   suspend fun deleteDepotBill(id: String): Result<Unit> = client.delete("bills/$id")
+
+  // ---- ATTENDANCE RECORDS ----
+
+  suspend fun fetchAttendanceRecords(): Result<List<AttendanceRecord>> = client.getObject("attendanceRecords").map { root ->
+    val list = mutableListOf<AttendanceRecord>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        list.add(
+          AttendanceRecord(
+            id = k,
+            date = o.optString("date"),
+            staffName = o.optString("staffName"),
+            status = o.optString("status", "Present"),
+            checkIn = o.optString("checkIn", "09:00"),
+            checkOut = o.optString("checkOut", "17:30"),
+            remarks = o.optString("remarks"),
+            markedBy = o.optString("markedBy"),
+            timestamp = o.optLong("timestamp", 0L),
+          )
+        )
+      }
+    }
+    list.sortedWith(compareByDescending<AttendanceRecord> { it.date }.thenByDescending { it.timestamp })
+  }
+
+  suspend fun saveAttendance(r: AttendanceRecord): Result<String> {
+    val obj = JSONObject()
+      .put("date", r.date.trim())
+      .put("staffName", r.staffName.trim())
+      .put("status", r.status)
+      .put("checkIn", r.checkIn.trim())
+      .put("checkOut", r.checkOut.trim())
+      .put("remarks", r.remarks.trim())
+      .put("markedBy", r.markedBy.trim())
+      .put("timestamp", System.currentTimeMillis())
+    return if (r.id.isBlank()) client.pushObject("attendanceRecords", obj)
+    else client.patchObject("attendanceRecords/${r.id}", obj).map { r.id }
+  }
+
+  suspend fun deleteAttendance(id: String): Result<Unit> = client.delete("attendanceRecords/$id")
+
+  // ---- TRANSPORT BILLS ----
+
+  suspend fun fetchTransportBills(): Result<List<TransportBill>> = client.getObject("transportBills").map { root ->
+    val list = mutableListOf<TransportBill>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        list.add(
+          TransportBill(
+            id = k,
+            date = o.optString("date"),
+            billNo = o.optString("billNo"),
+            vehicle = o.optString("vehicle"),
+            challanNo = o.optString("challanNo"),
+            from = o.optString("from"),
+            to = o.optString("to"),
+            amount = o.optDouble("amount", 0.0),
+            labour = o.optDouble("labour", 0.0),
+            total = o.optDouble("total", o.optDouble("amount", 0.0)),
+            status = o.optString("status", "Pending"),
+            remarks = o.optString("remarks"),
+            enteredBy = o.optString("enteredBy"),
+            timestamp = o.optLong("timestamp", 0L),
+          )
+        )
+      }
+    }
+    list.sortedWith(compareByDescending<TransportBill> { it.date }.thenByDescending { it.timestamp })
+  }
+
+  suspend fun saveTransportBill(b: TransportBill): Result<String> {
+    val tot = b.amount + b.labour
+    val obj = JSONObject()
+      .put("date", b.date.trim())
+      .put("billNo", b.billNo.trim())
+      .put("vehicle", b.vehicle.trim())
+      .put("challanNo", b.challanNo.trim())
+      .put("from", b.from.trim())
+      .put("to", b.to.trim())
+      .put("amount", b.amount)
+      .put("labour", b.labour)
+      .put("total", tot)
+      .put("status", b.status)
+      .put("remarks", b.remarks.trim())
+      .put("enteredBy", b.enteredBy.trim())
+      .put("timestamp", System.currentTimeMillis())
+    return if (b.id.isBlank()) client.pushObject("transportBills", obj)
+    else client.patchObject("transportBills/${b.id}", obj).map { b.id }
+  }
+
+  suspend fun deleteTransportBill(id: String): Result<Unit> = client.delete("transportBills/$id")
+
+  // ---- DAMAGE & REPACKING ----
+
+  suspend fun fetchDamageRepackings(): Result<List<DamageRepacking>> = client.getObject("damageRepackings").map { root ->
+    val list = mutableListOf<DamageRepacking>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        list.add(
+          DamageRepacking(
+            id = k,
+            date = o.optString("date"),
+            refNo = o.optString("refNo"),
+            productName = o.optString("productName"),
+            batchNo = o.optString("batchNo"),
+            qty = o.optInt("qty", 1),
+            damageValue = o.optDouble("damageValue", 0.0),
+            repackCost = o.optDouble("repackCost", 0.0),
+            status = o.optString("status", "Reported"),
+            reason = o.optString("reason"),
+            enteredBy = o.optString("enteredBy"),
+            timestamp = o.optLong("timestamp", 0L),
+          )
+        )
+      }
+    }
+    list.sortedWith(compareByDescending<DamageRepacking> { it.date }.thenByDescending { it.timestamp })
+  }
+
+  suspend fun saveDamageRepacking(d: DamageRepacking): Result<String> {
+    val obj = JSONObject()
+      .put("date", d.date.trim())
+      .put("refNo", d.refNo.trim())
+      .put("productName", d.productName.trim())
+      .put("batchNo", d.batchNo.trim())
+      .put("qty", d.qty.coerceAtLeast(0))
+      .put("damageValue", d.damageValue)
+      .put("repackCost", d.repackCost)
+      .put("status", d.status)
+      .put("reason", d.reason.trim())
+      .put("enteredBy", d.enteredBy.trim())
+      .put("timestamp", System.currentTimeMillis())
+    return if (d.id.isBlank()) client.pushObject("damageRepackings", obj)
+    else client.patchObject("damageRepackings/${d.id}", obj).map { d.id }
+  }
+
+  suspend fun deleteDamageRepacking(id: String): Result<Unit> = client.delete("damageRepackings/$id")
+
+  // ---- DCC APPLICATIONS ----
+
+  suspend fun fetchDccApplications(): Result<List<DccApplication>> = client.getObject("dccApplications").map { root ->
+    val list = mutableListOf<DccApplication>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        list.add(
+          DccApplication(
+            id = k,
+            date = o.optString("date"),
+            appNo = o.optString("appNo"),
+            applicant = o.optString("applicant"),
+            partyName = o.optString("partyName"),
+            requestedAmount = o.optDouble("requestedAmount", 0.0),
+            approvedAmount = o.optDouble("approvedAmount", 0.0),
+            status = o.optString("status", "Pending"),
+            subject = o.optString("subject"),
+            enteredBy = o.optString("enteredBy"),
+            timestamp = o.optLong("timestamp", 0L),
+          )
+        )
+      }
+    }
+    list.sortedWith(compareByDescending<DccApplication> { it.date }.thenByDescending { it.timestamp })
+  }
+
+  suspend fun saveDccApplication(a: DccApplication): Result<String> {
+    val obj = JSONObject()
+      .put("date", a.date.trim())
+      .put("appNo", a.appNo.trim())
+      .put("applicant", a.applicant.trim())
+      .put("partyName", a.partyName.trim())
+      .put("requestedAmount", a.requestedAmount)
+      .put("approvedAmount", a.approvedAmount)
+      .put("status", a.status)
+      .put("subject", a.subject.trim())
+      .put("enteredBy", a.enteredBy.trim())
+      .put("timestamp", System.currentTimeMillis())
+    return if (a.id.isBlank()) client.pushObject("dccApplications", obj)
+    else client.patchObject("dccApplications/${a.id}", obj).map { a.id }
+  }
+
+  suspend fun approveDccApplication(a: DccApplication, approvedBy: String): Result<Unit> =
+    client.patchObject(
+      "dccApplications/${a.id}",
+      JSONObject()
+        .put("status", "Approved")
+        .put("approvedAmount", if (a.approvedAmount > 0.0) a.approvedAmount else a.requestedAmount)
+        .put("approvedBy", approvedBy),
+    )
+
+  suspend fun deleteDccApplication(id: String): Result<Unit> = client.delete("dccApplications/$id")
+
+  // ---- DOCTOR HONORARIUM ----
+
+  suspend fun fetchDoctorHonorariums(): Result<List<DoctorHonorarium>> = client.getObject("doctorHonorariums").map { root ->
+    val list = mutableListOf<DoctorHonorarium>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        list.add(
+          DoctorHonorarium(
+            id = k,
+            date = o.optString("date"),
+            voucherNo = o.optString("voucherNo"),
+            doctorName = o.optString("doctorName"),
+            specialty = o.optString("specialty"),
+            territory = o.optString("territory"),
+            purpose = o.optString("purpose"),
+            amount = o.optDouble("amount", 0.0),
+            paymentMode = o.optString("paymentMode", "Cash"),
+            status = o.optString("status", "Pending"),
+            remarks = o.optString("remarks"),
+            enteredBy = o.optString("enteredBy"),
+            timestamp = o.optLong("timestamp", 0L),
+          )
+        )
+      }
+    }
+    list.sortedWith(compareByDescending<DoctorHonorarium> { it.date }.thenByDescending { it.timestamp })
+  }
+
+  suspend fun saveDoctorHonorarium(h: DoctorHonorarium): Result<String> {
+    val obj = JSONObject()
+      .put("date", h.date.trim())
+      .put("voucherNo", h.voucherNo.trim())
+      .put("doctorName", h.doctorName.trim())
+      .put("specialty", h.specialty.trim())
+      .put("territory", h.territory.trim())
+      .put("purpose", h.purpose.trim())
+      .put("amount", h.amount)
+      .put("paymentMode", h.paymentMode)
+      .put("status", h.status)
+      .put("remarks", h.remarks.trim())
+      .put("enteredBy", h.enteredBy.trim())
+      .put("timestamp", System.currentTimeMillis())
+    return if (h.id.isBlank()) client.pushObject("doctorHonorariums", obj)
+    else client.patchObject("doctorHonorariums/${h.id}", obj).map { h.id }
+  }
+
+  suspend fun markHonorariumPaid(id: String, paidBy: String): Result<Unit> =
+    client.patchObject("doctorHonorariums/$id", JSONObject().put("status", "Paid").put("paidBy", paidBy))
+
+  suspend fun deleteDoctorHonorarium(id: String): Result<Unit> = client.delete("doctorHonorariums/$id")
 }

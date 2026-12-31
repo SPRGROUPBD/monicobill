@@ -47,9 +47,11 @@ import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MedicalServices
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.People
@@ -107,6 +109,8 @@ import com.example.model.UserRole
 import com.example.ui.components.RolePill
 import com.example.ui.components.SyncBadge
 import com.example.ui.components.UserAvatar
+import com.example.ui.screens.AccuDeskDashboardScreen
+import com.example.ui.screens.AttendanceScreen
 import com.example.ui.screens.BankDashboardScreen
 import com.example.ui.screens.BankDepositEntryScreen
 import com.example.ui.screens.BankManageScreen
@@ -116,6 +120,8 @@ import com.example.ui.screens.ConvEntryScreen
 import com.example.ui.screens.ConvIouScreen
 import com.example.ui.screens.ConvLocationsScreen
 import com.example.ui.screens.ConvSummaryScreen
+import com.example.ui.screens.DamageRepackingScreen
+import com.example.ui.screens.DccApplicationsScreen
 import com.example.ui.screens.DeliveryBillEntryScreen
 import com.example.ui.screens.DeliveryDashboardScreen
 import com.example.ui.screens.DeliveryHistoryScreen
@@ -123,6 +129,7 @@ import com.example.ui.screens.DepotBillsScreen
 import com.example.ui.screens.DepotOverviewScreen
 import com.example.ui.screens.DepotParticularsScreen
 import com.example.ui.screens.DepotSettingsScreen
+import com.example.ui.screens.DoctorHonorariumScreen
 import com.example.ui.screens.EditProfileDialog
 import com.example.ui.screens.IouManagementScreen
 import com.example.ui.screens.LoginScreen
@@ -133,6 +140,7 @@ import com.example.ui.screens.OfficeHsabScreen
 import com.example.ui.screens.OfficeLunchScreen
 import com.example.ui.screens.SettingsBackupScreen
 import com.example.ui.screens.TopSheetScreen
+import com.example.ui.screens.TransportBillsScreen
 import com.example.ui.screens.UsersManagementScreen
 import com.example.ui.theme.CrimsonErr
 import com.example.ui.theme.MyApplicationTheme
@@ -156,6 +164,12 @@ class MainActivity : ComponentActivity() {
 }
 
 private fun allowedTabs(role: UserRole, suite: AppSuite): List<AppTab> = when (suite) {
+  AppSuite.DASHBOARD -> listOf(AppTab.ACCU_DASHBOARD)
+  AppSuite.ATTENDANCE -> listOf(AppTab.ATTENDANCE_MAIN)
+  AppSuite.TRANSPORT -> listOf(AppTab.TRANSPORT_MAIN)
+  AppSuite.DAMAGE -> listOf(AppTab.DAMAGE_MAIN)
+  AppSuite.DCC -> listOf(AppTab.DCC_MAIN)
+  AppSuite.HONORARIUM -> listOf(AppTab.HONORARIUM_MAIN)
   AppSuite.DELIVERY -> when (role) {
     UserRole.USER -> listOf(
       AppTab.DELIVERY_DASHBOARD,
@@ -220,15 +234,28 @@ private fun allowedTabs(role: UserRole, suite: AppSuite): List<AppTab> = when (s
 }
 
 private fun suiteIcon(suite: AppSuite): ImageVector = when (suite) {
+  AppSuite.DASHBOARD -> Icons.Rounded.Dashboard
+  AppSuite.ATTENDANCE -> Icons.Rounded.EventAvailable
   AppSuite.DELIVERY -> Icons.Rounded.LocalShipping
-  AppSuite.OFFICE -> Icons.Rounded.ReceiptLong
+  AppSuite.OFFICE -> Icons.Rounded.Restaurant
   AppSuite.CONVEYANCE -> Icons.Rounded.DirectionsBus
   AppSuite.BANK -> Icons.Rounded.AccountBalance
   AppSuite.DEPOT -> Icons.Rounded.Store
+  AppSuite.TRANSPORT -> Icons.Rounded.DirectionsBus
+  AppSuite.DAMAGE -> Icons.Rounded.Inventory2
+  AppSuite.DCC -> Icons.AutoMirrored.Rounded.Assignment
+  AppSuite.HONORARIUM -> Icons.Rounded.MedicalServices
   AppSuite.SETTING -> Icons.Rounded.Settings
 }
 
 private fun tabIcon(tab: AppTab): ImageVector = when (tab) {
+  AppTab.ACCU_DASHBOARD -> Icons.Rounded.Dashboard
+  AppTab.ATTENDANCE_MAIN -> Icons.Rounded.EventAvailable
+  AppTab.TRANSPORT_MAIN -> Icons.Rounded.DirectionsBus
+  AppTab.DAMAGE_MAIN -> Icons.Rounded.Inventory2
+  AppTab.DCC_MAIN -> Icons.AutoMirrored.Rounded.Assignment
+  AppTab.HONORARIUM_MAIN -> Icons.Rounded.MedicalServices
+
   AppTab.DELIVERY_DASHBOARD -> Icons.Rounded.Home
   AppTab.DELIVERY_ENTRY -> Icons.Rounded.AddCircle
   AppTab.DELIVERY_HISTORY -> Icons.Rounded.ReceiptLong
@@ -337,6 +364,9 @@ private fun AuthenticatedShell(
   BackHandler(enabled = activeTab != homeTab) {
     vm.selectTab(homeTab)
   }
+  BackHandler(enabled = canUseAllSuites && effectiveSuite != AppSuite.DASHBOARD && activeTab == homeTab) {
+    vm.switchSuite(AppSuite.DASHBOARD)
+  }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val isExpanded = maxWidth >= 600.dp
@@ -369,7 +399,7 @@ private fun AuthenticatedShell(
         )
       },
       bottomBar = {
-        if (!isExpanded) {
+        if (!isExpanded && tabs.size > 1) {
           val maxDirect = if (tabs.size <= 5) tabs.size else 4
           val primaryTabs = tabs.take(maxDirect)
           val overflowTabs = if (tabs.size > 5) tabs.drop(4) else emptyList()
@@ -401,7 +431,7 @@ private fun AuthenticatedShell(
           .fillMaxSize()
           .padding(innerPadding),
       ) {
-        if (isExpanded) {
+        if (isExpanded && tabs.size > 1) {
           NavigationRail(
             modifier = Modifier
               .fillMaxHeight()
@@ -433,6 +463,44 @@ private fun AuthenticatedShell(
               .widthIn(max = 1040.dp),
           ) {
             when (activeTab) {
+              AppTab.ACCU_DASHBOARD -> AccuDeskDashboardScreen(
+                state = state,
+                onMonthChange = vm::setGlobalMonth,
+                onSelectSuite = vm::switchSuite,
+                onNavigateTab = { s, t -> vm.switchSuite(s); vm.selectTab(t) },
+              )
+              AppTab.ATTENDANCE_MAIN -> AttendanceScreen(
+                state = state,
+                onSave = vm::saveAttendance,
+                onMarkAllPresent = vm::markAllStaffPresentToday,
+                onDelete = vm::deleteAttendance,
+              )
+              AppTab.TRANSPORT_MAIN -> TransportBillsScreen(
+                state = state,
+                onMonthChange = vm::setGlobalMonth,
+                onSave = vm::saveTransportBill,
+                onDelete = vm::deleteTransportBill,
+              )
+              AppTab.DAMAGE_MAIN -> DamageRepackingScreen(
+                state = state,
+                onMonthChange = vm::setGlobalMonth,
+                onSave = vm::saveDamageRepacking,
+                onDelete = vm::deleteDamageRepacking,
+              )
+              AppTab.DCC_MAIN -> DccApplicationsScreen(
+                state = state,
+                onMonthChange = vm::setGlobalMonth,
+                onApprove = vm::approveDccApplication,
+                onSave = vm::saveDccApplication,
+                onDelete = vm::deleteDccApplication,
+              )
+              AppTab.HONORARIUM_MAIN -> DoctorHonorariumScreen(
+                state = state,
+                onMonthChange = vm::setGlobalMonth,
+                onMarkPaid = vm::markHonorariumPaid,
+                onSave = vm::saveDoctorHonorarium,
+                onDelete = vm::deleteDoctorHonorarium,
+              )
               AppTab.DELIVERY_DASHBOARD -> DeliveryDashboardScreen(
                 state = state,
                 onMonthChange = vm::setGlobalMonth,
@@ -677,7 +745,14 @@ private fun AppHeaderBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = canSwitchSuite) { onSuiteSwitch(AppSuite.DASHBOARD) },
+        ) {
           Surface(
             shape = RoundedCornerShape(10.dp),
             color = Color.White,
