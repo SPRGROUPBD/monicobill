@@ -29,6 +29,12 @@ object FirebaseConfig {
   const val SYSTEM_ADMIN_PASSWORD_HASH =
     "57e8ddc84058aba93ab6c8d7e116645fdf121a777f3d663e27bae7112c9df089"
 
+  const val DEFAULT_COMPANY_ID = "monico"
+  const val DEFAULT_COMPANY_NAME = "Monico Pharma Ltd"
+  const val DEFAULT_COMPANY_PHONE = ""
+  const val DEFAULT_COMPANY_ADDRESS =
+    "04-01, Dr Anowarul Korim Sarok, Kanabiler More, Jugiya, Kushtia-7000"
+
   const val DEFAULT_DEPOT_ID = "kushtia"
   const val DEFAULT_DEPOT_NAME = "Kushtia"
   const val DEFAULT_DEPOT_CODE = "KS"
@@ -57,11 +63,34 @@ object FirebaseConfig {
         measurementId.isNotBlank()
   }
 
+  fun defaultCompany(): com.example.model.CompanyConfig = com.example.model.CompanyConfig(
+    id = DEFAULT_COMPANY_ID,
+    name = DEFAULT_COMPANY_NAME,
+    address = DEFAULT_COMPANY_ADDRESS,
+    phone = DEFAULT_COMPANY_PHONE,
+    logo = "",
+    powerAdminKey = "",
+    powerAdminId = "",
+    powerAdminName = "",
+    apiKey = API_KEY,
+    authDomain = AUTH_DOMAIN,
+    databaseUrl = DATABASE_URL.trimEnd('/'),
+    projectId = PROJECT_ID,
+    storageBucket = STORAGE_BUCKET,
+    messagingSenderId = MESSAGING_SENDER_ID,
+    appId = APP_ID,
+    measurementId = "",
+    isDefault = true,
+    isActive = true,
+  )
+
   fun defaultDepot(): DepotConfig = DepotConfig(
     id = DEFAULT_DEPOT_ID,
+    companyId = DEFAULT_COMPANY_ID,
     code = DEFAULT_DEPOT_CODE,
     name = DEFAULT_DEPOT_NAME,
     address = DEFAULT_DEPOT_ADDRESS,
+    phone = "",
     apiKey = API_KEY,
     authDomain = AUTH_DOMAIN,
     databaseUrl = DATABASE_URL.trimEnd('/'),

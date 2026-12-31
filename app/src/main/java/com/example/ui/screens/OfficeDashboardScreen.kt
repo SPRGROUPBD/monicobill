@@ -167,7 +167,7 @@ fun OfficeDashboardScreen(
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text(
-            "Office Bills Suite — Kushtia Depot",
+            "Office Bills Suite — ${state.activeCompany.name} • ${state.activeDepot.name} Depot",
             style = MaterialTheme.typography.titleMedium,
             color = Color.White,
             fontWeight = FontWeight.Bold,

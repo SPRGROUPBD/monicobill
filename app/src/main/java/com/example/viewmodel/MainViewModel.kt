@@ -18,6 +18,7 @@ import com.example.model.AttendanceRecord
 import com.example.model.BankDeposit
 import com.example.model.BankItem
 import com.example.model.CleaningBill
+import com.example.model.CompanyConfig
 import com.example.model.ConvBill
 import com.example.model.ConvIou
 import com.example.model.ConvLocation
@@ -55,6 +56,7 @@ import com.example.model.SyncState
 import com.example.model.TopSheetReport
 import com.example.model.TransportBill
 import com.example.model.UserRole
+import com.example.print.PrintHelper
 import com.example.util.Formatters
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -161,7 +163,10 @@ data class AppUiState(
   val honAreas: List<String> = emptyList(),
   val honSettings: HonSettings = HonSettings(),
 
-  // Multi-depot & Setting state
+  // Multi-company, multi-depot & Setting state
+  val companies: List<CompanyConfig> = listOf(FirebaseConfig.defaultCompany()),
+  val activeCompany: CompanyConfig = FirebaseConfig.defaultCompany(),
+  val selectedCompanyFilterId: String = FirebaseConfig.DEFAULT_COMPANY_ID,
   val depots: List<DepotConfig> = listOf(FirebaseConfig.defaultDepot()),
   val activeDepot: DepotConfig = FirebaseConfig.defaultDepot(),
   val depotUsers: List<AppUser> = emptyList(),
@@ -189,14 +194,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     restoreSession()
   }
 
-  private fun isAdminOrSys(role: UserRole?): Boolean =
-    role == UserRole.SYSTEMADMIN || role == UserRole.ADMIN
+  private fun isSystemAdmin(role: UserRole?): Boolean =
+    role == UserRole.SYSTEMADMIN
+
+  private fun isPowerAdmin(role: UserRole?): Boolean =
+    role == UserRole.POWERADMIN
+
+  private fun canManageDepots(role: UserRole?): Boolean =
+    role == UserRole.SYSTEMADMIN || role == UserRole.POWERADMIN
+
+  private fun canManageDepotOps(role: UserRole?): Boolean =
+    role == UserRole.ADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
+
+  private fun visibleDepotsFor(user: AppUser, allDepots: List<DepotConfig>): List<DepotConfig> = when (user.role) {
+    UserRole.SYSTEMADMIN -> allDepots
+    UserRole.POWERADMIN -> allDepots.filter { it.companyId.equals(user.companyId, ignoreCase = true) }
+    else -> {
+      val exact = allDepots.filter {
+        (user.depotId.isNotBlank() && it.id.equals(user.depotId, ignoreCase = true)) ||
+          (user.depotId.isBlank() && user.depot.isNotBlank() && it.name.equals(user.depot, ignoreCase = true))
+      }
+      if (exact.isNotEmpty()) exact else allDepots.filter { it.isDefault }.take(1)
+    }
+  }
+
+  private fun resolveCompanyForDepot(depot: DepotConfig, companies: List<CompanyConfig>): CompanyConfig =
+    companies.firstOrNull { it.id.equals(depot.companyId, ignoreCase = true) }
+      ?: companies.firstOrNull { it.isDefault }
+      ?: FirebaseConfig.defaultCompany()
+
+  private fun syncPrintBrand(company: CompanyConfig, depot: DepotConfig) {
+    PrintHelper.setActiveBrand(
+      PrintHelper.PrintBrand(
+        companyName = company.name,
+        companyAddress = company.address,
+        companyPhone = company.phone,
+        companyLogo = company.logo,
+        depotName = depot.name,
+        depotAddress = depot.address,
+        depotPhone = depot.phone,
+      )
+    )
+  }
 
   private fun resolveDepotForUser(user: AppUser, depots: List<DepotConfig>): DepotConfig {
-    val list = depots.ifEmpty { listOf(FirebaseConfig.defaultDepot()) }
+    val list = visibleDepotsFor(user, depots).ifEmpty { listOf(FirebaseConfig.defaultDepot()) }
     val assigned = list.firstOrNull { user.depotId.isNotBlank() && it.id.equals(user.depotId, ignoreCase = true) }
       ?: list.firstOrNull { user.depot.isNotBlank() && it.name.equals(user.depot, ignoreCase = true) }
-    return if (isAdminOrSys(user.role)) {
+    return if (canManageDepots(user.role)) {
       if (sessionManager.hasSavedActiveDepot()) {
         val savedId = sessionManager.loadActiveDepotId()
         list.firstOrNull { it.id == savedId && it.isActive }
@@ -209,8 +254,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           ?: list.first()
       }
     } else {
+      // DIC (ADMIN), RSM (SUPERADMIN), DA (USER) are strictly locked to their single assigned depot
       assigned
-        ?: list.firstOrNull { it.isDefault }
         ?: list.first()
     }
   }
@@ -219,9 +264,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       val saved = sessionManager.loadUser()
       if (saved != null) {
-        val depots = repo.fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
-        val resolved = resolveDepotForUser(saved, depots)
-        repo.setActiveDatabase(resolved)
+        val companies = repo.fetchCompanies().getOrDefault(listOf(FirebaseConfig.defaultCompany()))
+        val allDepots = repo.fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
+        val resolved = resolveDepotForUser(saved, allDepots)
+        val activeComp = resolveCompanyForDepot(resolved, companies)
+        val compFilter = if (saved.role == UserRole.POWERADMIN && saved.companyId.isNotBlank()) saved.companyId else activeComp.id
+        repo.setActiveDatabase(resolved, allDepots)
+        syncPrintBrand(activeComp, resolved)
         val active = repo.checkUserStillActive(saved.key)
         if (!active) {
           client.resetToMaster()
@@ -231,7 +280,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
               isCheckingSession = false,
               currentUser = null,
-              depots = depots,
+              companies = companies,
+              depots = allDepots,
               activeDepot = FirebaseConfig.defaultDepot(),
               loginError = "Your account has been deactivated.",
             )
@@ -243,14 +293,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           it.copy(
             isCheckingSession = false,
             currentUser = saved,
-            depots = depots,
+            companies = companies,
+            activeCompany = activeComp,
+            selectedCompanyFilterId = compFilter,
+            depots = allDepots,
             activeDepot = resolved,
             selectedDepotFilterId = resolved.id,
             activeSuite = if (isOffice) AppSuite.DASHBOARD else AppSuite.DELIVERY,
             activeTab = if (isOffice) AppTab.ACCU_DASHBOARD else AppTab.DELIVERY_DASHBOARD,
           )
         }
-        onAuthenticated(saved, depots)
+        onAuthenticated(saved, allDepots, companies)
       } else {
         _uiState.update { it.copy(isCheckingSession = false) }
         checkConnection()
@@ -263,17 +316,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     _uiState.update { it.copy(syncState = if (ok) SyncState.SYNCED else SyncState.OFFLINE) }
   }
 
-  private fun onAuthenticated(user: AppUser, preloadedDepots: List<DepotConfig>? = null) {
+  private fun onAuthenticated(
+    user: AppUser,
+    preloadedDepots: List<DepotConfig>? = null,
+    preloadedCompanies: List<CompanyConfig>? = null,
+  ) {
     viewModelScope.launch {
+      val companies = preloadedCompanies ?: repo.fetchCompanies().getOrDefault(listOf(FirebaseConfig.defaultCompany()))
       val depots = preloadedDepots ?: repo.fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
       val resolved = resolveDepotForUser(user, depots)
-      val switched = _uiState.value.activeDepot.id != resolved.id || client.activeBaseUrl != resolved.databaseUrl
+      val activeComp = resolveCompanyForDepot(resolved, companies)
+      val compFilter = if (user.role == UserRole.POWERADMIN && user.companyId.isNotBlank()) user.companyId else activeComp.id
+      val targetScope = repo.scopePrefixForDepot(resolved, depots)
+      val switched = _uiState.value.activeDepot.id != resolved.id ||
+        client.activeBaseUrl != resolved.databaseUrl ||
+        client.depotScopePrefix != targetScope
       if (switched) {
         repo.clearDepotCaches()
       }
-      repo.setActiveDatabase(resolved)
+      repo.setActiveDatabase(resolved, depots)
+      syncPrintBrand(activeComp, resolved)
       _uiState.update { st ->
         st.copy(
+          companies = companies,
+          activeCompany = activeComp,
+          selectedCompanyFilterId = compFilter,
           depots = depots,
           activeDepot = resolved,
           selectedDepotFilterId = resolved.id,
@@ -416,6 +483,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       _uiState.update { it.copy(syncState = SyncState.CONNECTING) }
       val month = _uiState.value.globalMonth
+      val companiesRes = repo.fetchCompanies()
       val depotsRes = repo.fetchDepots()
       val usersRes = repo.fetchAllUsers()
       val onlineRes = repo.fetchOnlineUsers()
@@ -444,20 +512,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       val dmgModRes = repo.fetchDmgModuleData()
       val dccModRes = repo.fetchDccModuleData()
       val honModRes = repo.fetchHonModuleData()
-      val filterDepot = (depotsRes.getOrDefault(_uiState.value.depots))
-        .firstOrNull { it.id == _uiState.value.selectedDepotFilterId }
-        ?: _uiState.value.activeDepot
-      val depotUsersRes = repo.fetchUsersForDepot(filterDepot)
+      val allDepots = depotsRes.getOrDefault(_uiState.value.depots)
+      val curUser = _uiState.value.currentUser
+      val filterDepot = if (curUser != null && canManageDepots(curUser.role)) {
+        val allowed = visibleDepotsFor(curUser, allDepots)
+        allowed.firstOrNull { it.id == _uiState.value.selectedDepotFilterId }
+          ?: _uiState.value.activeDepot
+      } else {
+        _uiState.value.activeDepot
+      }
+      val depotUsersRes = repo.fetchUsersForDepot(filterDepot, allDepots)
       val anyOk = billsRes.isSuccess || iousRes.isSuccess || usersRes.isSuccess || lunchRes.isSuccess || depotsRes.isSuccess || attModRes.isSuccess
       _uiState.update { st ->
+        val updatedCompanies = companiesRes.getOrDefault(st.companies)
         val updatedDepots = depotsRes.getOrDefault(st.depots)
         val refreshedActive = updatedDepots.firstOrNull { it.id == st.activeDepot.id } ?: st.activeDepot
+        val refreshedComp = resolveCompanyForDepot(refreshedActive, updatedCompanies)
+        syncPrintBrand(refreshedComp, refreshedActive)
         val attSnap = attModRes.getOrNull()
         val dmgSnap = dmgModRes.getOrNull()
         val dccSnap = dccModRes.getOrNull()
         val honSnap = honModRes.getOrNull()
         st.copy(
           syncState = if (anyOk) SyncState.SYNCED else SyncState.OFFLINE,
+          companies = updatedCompanies,
+          activeCompany = refreshedComp,
           depots = updatedDepots,
           activeDepot = refreshedActive,
           depotUsers = depotUsersRes.getOrDefault(st.depotUsers),
@@ -612,20 +691,98 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  // ---- MULTI-DEPOT & SETTING ----
+  // ---- MULTI-COMPANY, MULTI-DEPOT & SETTING ----
 
-  fun selectActiveDepot(depot: DepotConfig) {
+  fun setSelectedCompanyFilter(companyId: String) {
     val cur = _uiState.value.currentUser ?: return
-    if (!isAdminOrSys(cur.role)) {
-      notifyErr(SecurityException("Only System Admin or DIC can switch depots"))
+    val targetCompId = if (isSystemAdmin(cur.role)) companyId else cur.companyId.ifBlank { _uiState.value.activeCompany.id }
+    val compDepots = _uiState.value.depots.filter { it.companyId.equals(targetCompId, ignoreCase = true) }
+    val nextDepotId = compDepots.firstOrNull()?.id ?: _uiState.value.activeDepot.id
+    _uiState.update {
+      it.copy(
+        selectedCompanyFilterId = targetCompId,
+        selectedDepotFilterId = nextDepotId,
+        depotUsers = emptyList(),
+      )
+    }
+    compDepots.firstOrNull()?.let { loadUsersForDepot(it) }
+  }
+
+  fun saveCompany(company: CompanyConfig, powerAdminPassword: String, isEditing: Boolean) {
+    val cur = _uiState.value.currentUser ?: return
+    if (!isSystemAdmin(cur.role)) {
+      notifyErr(SecurityException("Only System Admin can create or edit companies"))
       return
     }
     viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveCompany(company, powerAdminPassword, isEditing)
+      if (res.isSuccess) {
+        val saved = res.getOrThrow()
+        val companies = repo.fetchCompanies().getOrDefault(_uiState.value.companies)
+        val refreshedActive = resolveCompanyForDepot(_uiState.value.activeDepot, companies)
+        syncPrintBrand(refreshedActive, _uiState.value.activeDepot)
+        _uiState.update { st ->
+          st.copy(
+            isBusy = false,
+            companies = companies,
+            activeCompany = refreshedActive,
+            selectedCompanyFilterId = saved.id,
+            message = if (isEditing) "Company \"${saved.name}\" updated" else "Company \"${saved.name}\" & Power Admin created",
+          )
+        }
+      } else {
+        notifyErr(res.exceptionOrNull(), "Failed to save company")
+      }
+    }
+  }
+
+  fun deleteCompany(company: CompanyConfig) {
+    val cur = _uiState.value.currentUser ?: return
+    if (!isSystemAdmin(cur.role)) {
+      notifyErr(SecurityException("Only System Admin can delete companies"))
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.deleteCompany(company)
+      if (res.isSuccess) {
+        val companies = repo.fetchCompanies().getOrDefault(listOf(FirebaseConfig.defaultCompany()))
+        val fallbackComp = companies.firstOrNull { it.isDefault } ?: FirebaseConfig.defaultCompany()
+        _uiState.update { st ->
+          st.copy(
+            isBusy = false,
+            companies = companies,
+            selectedCompanyFilterId = if (st.selectedCompanyFilterId == company.id) fallbackComp.id else st.selectedCompanyFilterId,
+            message = "Company \"${company.name}\" deleted",
+          )
+        }
+      } else {
+        notifyErr(res.exceptionOrNull(), "Failed to delete company")
+      }
+    }
+  }
+
+  fun selectActiveDepot(depot: DepotConfig) {
+    val cur = _uiState.value.currentUser ?: return
+    if (!canManageDepots(cur.role)) {
+      notifyErr(SecurityException("Depot switching is restricted. You can only view your assigned depot."))
+      return
+    }
+    if (isPowerAdmin(cur.role) && !depot.companyId.equals(cur.companyId, ignoreCase = true)) {
+      notifyErr(SecurityException("Power Admin can only access depots of their own company."))
+      return
+    }
+    viewModelScope.launch {
+      val allDepots = _uiState.value.depots
+      val activeComp = resolveCompanyForDepot(depot, _uiState.value.companies)
       repo.removeOnlinePresence(cur.key)
       repo.clearDepotCaches()
-      repo.setActiveDatabase(depot)
+      repo.setActiveDatabase(depot, allDepots)
+      syncPrintBrand(activeComp, depot)
       _uiState.update { st ->
         st.copy(
+          activeCompany = activeComp,
           activeDepot = depot,
           selectedDepotFilterId = depot.id,
           users = emptyList(),
@@ -684,7 +841,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           editingHsab = null,
           deletePreview = emptyList(),
           syncState = SyncState.CONNECTING,
-          message = "Switched to ${depot.name} Depot",
+          message = "Switched to ${depot.name} Depot (${activeComp.name})",
         )
       }
       repo.setOnlinePresence(cur)
@@ -695,31 +852,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveDepot(depot: DepotConfig, isEditing: Boolean, activateAfter: Boolean = false) {
     val cur = _uiState.value.currentUser ?: return
-    if (!isAdminOrSys(cur.role)) {
-      notifyErr(SecurityException("Only System Admin or DIC can manage depot databases"))
+    if (!canManageDepots(cur.role)) {
+      notifyErr(SecurityException("Only System Admin or Power Admin can manage depot databases"))
       return
+    }
+    val enforcedCompanyId = if (isPowerAdmin(cur.role)) cur.companyId else depot.companyId
+    val companyObj = _uiState.value.companies.firstOrNull { it.id.equals(enforcedCompanyId, ignoreCase = true) }
+    val resolvedUrl = depot.databaseUrl.ifBlank { companyObj?.databaseUrl.orEmpty() }
+    val finalDepot = depot.copy(
+      companyId = enforcedCompanyId.ifBlank { FirebaseConfig.DEFAULT_COMPANY_ID },
+      databaseUrl = resolvedUrl,
+      attendanceDbUrl = depot.attendanceDbUrl.ifBlank { companyObj?.attendanceDbUrl.orEmpty() },
+      damageDbUrl = depot.damageDbUrl.ifBlank { companyObj?.damageDbUrl.orEmpty() },
+      dccDbUrl = depot.dccDbUrl.ifBlank { companyObj?.dccDbUrl.orEmpty() },
+      honorariumDbUrl = depot.honorariumDbUrl.ifBlank { companyObj?.honorariumDbUrl.orEmpty() },
+    )
+    if (isPowerAdmin(cur.role) && isEditing) {
+      val existing = _uiState.value.depots.firstOrNull { it.id == depot.id }
+      if (existing != null && !existing.companyId.equals(cur.companyId, ignoreCase = true)) {
+        notifyErr(SecurityException("Cannot modify a depot from another company"))
+        return
+      }
     }
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true) }
-      val res = repo.saveDepot(depot, isEditing)
+      val res = repo.saveDepot(finalDepot, isEditing)
       if (res.isSuccess) {
         val saved = res.getOrThrow()
         val updatedDepots = repo.fetchDepots().getOrDefault(_uiState.value.depots)
         val wasActive = _uiState.value.activeDepot.id == saved.id
         val shouldActivate = activateAfter || wasActive
+        val comp = resolveCompanyForDepot(saved, _uiState.value.companies)
         _uiState.update { st ->
           st.copy(
             isBusy = false,
             depots = updatedDepots,
             activeDepot = if (shouldActivate) saved else st.activeDepot,
-            message = if (isEditing) "Depot \"${saved.name}\" updated & auto-routed" else "Depot \"${saved.name}\" added & ready",
+            activeCompany = if (shouldActivate) comp else st.activeCompany,
+            message = if (isEditing) "Depot \"${saved.name}\" updated" else "Depot \"${saved.name}\" created under ${comp.name}",
           )
         }
         if (shouldActivate) {
+          syncPrintBrand(comp, saved)
           if (activateAfter && !wasActive) {
             selectActiveDepot(saved)
           } else {
-            repo.setActiveDatabase(saved)
+            repo.setActiveDatabase(saved, updatedDepots)
             refreshAll()
           }
         }
@@ -731,8 +909,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun deleteDepot(depot: DepotConfig) {
     val cur = _uiState.value.currentUser ?: return
-    if (!isAdminOrSys(cur.role)) {
-      notifyErr(SecurityException("Only System Admin or DIC can delete depot databases"))
+    if (!canManageDepots(cur.role)) {
+      notifyErr(SecurityException("Only System Admin or Power Admin can delete depot databases"))
+      return
+    }
+    if (isPowerAdmin(cur.role) && !depot.companyId.equals(cur.companyId, ignoreCase = true)) {
+      notifyErr(SecurityException("Cannot delete a depot from another company"))
       return
     }
     viewModelScope.launch {
@@ -741,7 +923,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       if (res.isSuccess) {
         val updatedDepots = repo.fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
         val needFallback = _uiState.value.activeDepot.id == depot.id
-        val fallback = updatedDepots.firstOrNull { it.isDefault } ?: FirebaseConfig.defaultDepot()
+        val fallbackPool = visibleDepotsFor(cur, updatedDepots)
+        val fallback = fallbackPool.firstOrNull { it.isDefault } ?: fallbackPool.firstOrNull() ?: FirebaseConfig.defaultDepot()
         _uiState.update { st ->
           st.copy(
             isBusy = false,
@@ -777,15 +960,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setDepotUserFilter(depotId: String) {
     val cur = _uiState.value.currentUser ?: return
-    val allowedId = if (isAdminOrSys(cur.role)) depotId else _uiState.value.activeDepot.id
-    val depot = _uiState.value.depots.firstOrNull { it.id == allowedId } ?: _uiState.value.activeDepot
+    val allowedDepots = visibleDepotsFor(cur, _uiState.value.depots)
+    val depot = if (canManageDepots(cur.role)) {
+      allowedDepots.firstOrNull { it.id == depotId } ?: _uiState.value.activeDepot
+    } else {
+      _uiState.value.activeDepot
+    }
     _uiState.update { it.copy(selectedDepotFilterId = depot.id, depotUsers = emptyList()) }
     loadUsersForDepot(depot)
   }
 
   fun loadUsersForDepot(depot: DepotConfig) {
+    val cur = _uiState.value.currentUser
+    if (cur != null && !canManageDepots(cur.role) && depot.id != _uiState.value.activeDepot.id) return
+    if (cur != null && isPowerAdmin(cur.role) && !depot.companyId.equals(cur.companyId, ignoreCase = true)) return
     viewModelScope.launch {
-      val res = repo.fetchUsersForDepot(depot)
+      val res = repo.fetchUsersForDepot(depot, _uiState.value.depots)
       if (res.isSuccess) {
         _uiState.update { st ->
           if (st.selectedDepotFilterId == depot.id) st.copy(depotUsers = res.getOrThrow()) else st
@@ -807,10 +997,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     photoUrl: String,
   ) {
     val cur = _uiState.value.currentUser ?: return
-    val targetDepot = if (isAdminOrSys(cur.role)) depot else _uiState.value.activeDepot
+    val targetDepot = if (canManageDepots(cur.role)) {
+      if (isPowerAdmin(cur.role) && !depot.companyId.equals(cur.companyId, ignoreCase = true)) {
+        notifyErr(SecurityException("Cannot manage users outside your company"))
+        return
+      }
+      depot
+    } else {
+      _uiState.value.activeDepot
+    }
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true) }
-      val res = repo.saveUserForDepot(targetDepot, existingKey, userId, name, phone, username, email, password, role, photoUrl)
+      val res = repo.saveUserForDepot(targetDepot, existingKey, userId, name, phone, username, email, password, role, photoUrl, _uiState.value.depots)
       if (res.isSuccess) {
         notifyOk(if (existingKey == null) "User created in ${targetDepot.name}" else "User updated in ${targetDepot.name}")
         loadUsersForDepot(targetDepot)
@@ -821,9 +1019,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun toggleUserActiveForDepot(depot: DepotConfig, user: AppUser) {
     val cur = _uiState.value.currentUser ?: return
-    val targetDepot = if (isAdminOrSys(cur.role)) depot else _uiState.value.activeDepot
+    val targetDepot = if (canManageDepots(cur.role)) {
+      if (isPowerAdmin(cur.role) && !depot.companyId.equals(cur.companyId, ignoreCase = true)) return
+      depot
+    } else {
+      _uiState.value.activeDepot
+    }
     viewModelScope.launch {
-      val res = repo.toggleUserActiveForDepot(targetDepot, user.key, !user.isActive)
+      val res = repo.toggleUserActiveForDepot(targetDepot, user.key, !user.isActive, _uiState.value.depots)
       if (res.isSuccess) {
         notifyOk(if (user.isActive) "${user.name} deactivated" else "${user.name} activated")
         loadUsersForDepot(targetDepot)
@@ -834,9 +1037,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun deleteUserForDepot(depot: DepotConfig, user: AppUser) {
     val cur = _uiState.value.currentUser ?: return
-    val targetDepot = if (isAdminOrSys(cur.role)) depot else _uiState.value.activeDepot
+    val targetDepot = if (canManageDepots(cur.role)) {
+      if (isPowerAdmin(cur.role) && !depot.companyId.equals(cur.companyId, ignoreCase = true)) return
+      depot
+    } else {
+      _uiState.value.activeDepot
+    }
     viewModelScope.launch {
-      val res = repo.deleteUserForDepot(targetDepot, user.key)
+      val res = repo.deleteUserForDepot(targetDepot, user.key, _uiState.value.depots)
       if (res.isSuccess) {
         notifyOk("User removed from ${targetDepot.name}")
         loadUsersForDepot(targetDepot)
@@ -1009,7 +1217,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updatedExpenses,
         remarks,
         user.name,
-        user.role == UserRole.SUPERADMIN || (isAdminOrSys(user.role) && bill.status == "orange"),
+        user.role == UserRole.SUPERADMIN || (canManageDepotOps(user.role) && bill.status == "orange"),
       )
       if (res.isSuccess) {
         notifyOk("Checking & deduction saved")
@@ -1276,8 +1484,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveBank(b: BankItem) {
     val role = _uiState.value.currentUser?.role
-    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) {
-      notifyErr(SecurityException("Only Admin (DIC) or System Admin can manage banks"))
+    if (!canManageDepotOps(role)) {
+      notifyErr(SecurityException("Only Admin (DIC), Power Admin, or System Admin can manage banks"))
       return
     }
     viewModelScope.launch {
@@ -1290,7 +1498,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun toggleBankActive(bank: BankItem) {
     val role = _uiState.value.currentUser?.role
-    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    if (!canManageDepotOps(role)) return
     viewModelScope.launch {
       val res = repo.toggleBankActive(bank.id, !bank.isActive)
       if (res.isSuccess) { notifyOk(if (bank.isActive) "${bank.name} disabled" else "${bank.name} enabled"); refreshAll() }
@@ -1300,7 +1508,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun deleteBank(id: String) {
     val role = _uiState.value.currentUser?.role
-    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    if (!canManageDepotOps(role)) return
     viewModelScope.launch {
       val res = repo.deleteBank(id)
       if (res.isSuccess) { notifyOk("Bank deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
@@ -1309,8 +1517,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveBankDeposit(d: BankDeposit) {
     val role = _uiState.value.currentUser?.role
-    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) {
-      notifyErr(SecurityException("Only Admin (DIC) or System Admin can save deposits"))
+    if (!canManageDepotOps(role)) {
+      notifyErr(SecurityException("Only Admin (DIC), Power Admin, or System Admin can save deposits"))
       return
     }
     viewModelScope.launch {
@@ -1323,7 +1531,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun deleteBankDeposit(id: String) {
     val role = _uiState.value.currentUser?.role
-    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    if (!canManageDepotOps(role)) return
     viewModelScope.launch {
       val res = repo.deleteBankDeposit(id)
       if (res.isSuccess) { notifyOk("Deposit deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
@@ -1334,8 +1542,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveDepotBill(b: DepotBillItem) {
     val role = _uiState.value.currentUser?.role
-    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) {
-      notifyErr(SecurityException("Only Admin (DIC) or System Admin can save depot bills"))
+    if (!canManageDepotOps(role)) {
+      notifyErr(SecurityException("Only Admin (DIC), Power Admin, or System Admin can save depot bills"))
       return
     }
     viewModelScope.launch {
@@ -1348,8 +1556,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun toggleDepotBillCheck(b: DepotBillItem) {
     val cur = _uiState.value.currentUser ?: return
-    if (cur.role != UserRole.SUPERADMIN && !isAdminOrSys(cur.role)) {
-      notifyErr(SecurityException("Only RSM, DIC, or System Admin can re-check bills"))
+    if (cur.role != UserRole.SUPERADMIN && !canManageDepotOps(cur.role)) {
+      notifyErr(SecurityException("Only RSM, DIC, Power Admin, or System Admin can re-check bills"))
       return
     }
     viewModelScope.launch {
@@ -1361,7 +1569,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun deleteDepotBill(id: String) {
     val role = _uiState.value.currentUser?.role
-    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    if (!canManageDepotOps(role)) return
     viewModelScope.launch {
       val res = repo.deleteDepotBill(id)
       if (res.isSuccess) { notifyOk("Depot bill deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
@@ -1370,7 +1578,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveDepotParticular(name: String, category: String) {
     val role = _uiState.value.currentUser?.role
-    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    if (!canManageDepotOps(role)) return
     viewModelScope.launch {
       val res = repo.saveDepotParticular(name, category)
       if (res.isSuccess) { notifyOk("Particular added"); refreshAll() } else notifyErr(res.exceptionOrNull())
@@ -1379,7 +1587,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun deleteDepotParticular(id: String) {
     val role = _uiState.value.currentUser?.role
-    if (role != UserRole.ADMIN && role != UserRole.SYSTEMADMIN) return
+    if (!canManageDepotOps(role)) return
     viewModelScope.launch {
       val res = repo.deleteDepotParticular(id)
       if (res.isSuccess) { notifyOk("Particular deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())

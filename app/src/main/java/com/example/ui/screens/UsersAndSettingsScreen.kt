@@ -80,7 +80,7 @@ fun UsersManagementScreen(
   var userId by remember { mutableStateOf("") }
   var name by remember { mutableStateOf("") }
   var phone by remember { mutableStateOf("") }
-  var depot by remember { mutableStateOf("Kushtia") }
+  var depot by remember(state.activeDepot.name) { mutableStateOf(state.activeDepot.name) }
   var username by remember { mutableStateOf("") }
   var email by remember { mutableStateOf("") }
   var password by remember { mutableStateOf("") }
@@ -90,7 +90,7 @@ fun UsersManagementScreen(
   var err by remember { mutableStateOf<String?>(null) }
 
   fun resetForm() {
-    editingKey = null; userId = ""; name = ""; phone = ""; depot = "Kushtia"
+    editingKey = null; userId = ""; name = ""; phone = ""; depot = state.activeDepot.name
     username = ""; email = ""; password = ""; role = UserRole.USER; photoUrl = ""; err = null
   }
 
@@ -120,10 +120,10 @@ fun UsersManagementScreen(
             OutlinedTextField(userId, { userId = it }, label = { Text("User ID *") }, placeholder = { Text("DA-001") }, singleLine = true, modifier = Modifier.weight(0.9f))
             OutlinedTextField(name, { name = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.weight(1.3f))
           }
-          val depotNames = remember(state.depots, state.activeDepot) {
-            state.depots.map { it.name }.ifEmpty { listOf(state.activeDepot.name) }.distinct()
+          val depotNames = remember(state.activeDepot) {
+            listOf(state.activeDepot.name)
           }
-          val assignableRoles = remember { UserRole.entries.filter { it != UserRole.SYSTEMADMIN } }
+          val assignableRoles = remember { UserRole.entries.filter { it != UserRole.SYSTEMADMIN && it != UserRole.POWERADMIN } }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(phone, { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
             DropdownField("Depot", depot, depotNames, { depot = it }, Modifier.weight(0.9f))
@@ -190,12 +190,12 @@ fun UsersManagementScreen(
                 IconButton(onClick = {
                   editingKey = u.key; userId = u.userId; name = u.name; phone = u.phone
                   depot = u.depot; username = u.username; email = u.email; password = ""
-                  role = if (u.role == UserRole.SYSTEMADMIN) UserRole.ADMIN else u.role; photoUrl = u.photoUrl
+                  role = if (u.role == UserRole.SYSTEMADMIN || u.role == UserRole.POWERADMIN) UserRole.ADMIN else u.role; photoUrl = u.photoUrl
                 }) { Icon(Icons.Rounded.Edit, contentDescription = "Edit user", tint = AmberWarn) }
                 IconButton(onClick = { onToggleActive(u) }) {
                   Icon(if (u.isActive) Icons.Rounded.Lock else Icons.Rounded.LockOpen, contentDescription = "Toggle active", tint = if (u.isActive) AmberWarn else EmeraldOk)
                 }
-                if (u.role != UserRole.SYSTEMADMIN) {
+                if (u.role != UserRole.SYSTEMADMIN && u.role != UserRole.POWERADMIN) {
                   IconButton(onClick = { deleteTarget = u }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete user", tint = CrimsonErr) }
                 }
               }

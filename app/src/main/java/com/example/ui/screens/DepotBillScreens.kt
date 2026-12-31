@@ -130,8 +130,8 @@ fun DepotBillsScreen(
   onDeleteBill: (String) -> Unit,
 ) {
   val role = state.currentUser?.role
-  val isDic = role == UserRole.ADMIN || role == UserRole.SYSTEMADMIN
-  val isRsm = role == UserRole.SUPERADMIN || role == UserRole.ADMIN || role == UserRole.SYSTEMADMIN
+  val isDic = role == UserRole.ADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
+  val isRsm = role == UserRole.SUPERADMIN || role == UserRole.ADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
 
   var editingId by remember { mutableStateOf("") }
   var month by remember { mutableStateOf(Formatters.currentMonthIso()) }
@@ -230,7 +230,7 @@ fun DepotParticularsScreen(
   onDeleteParticular: (String) -> Unit,
 ) {
   val role = state.currentUser?.role
-  val isDic = role == UserRole.ADMIN || role == UserRole.SYSTEMADMIN
+  val isDic = role == UserRole.ADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
   var name by remember { mutableStateOf("") }
   var cat by remember { mutableStateOf(state.depotCategories.firstOrNull()?.name.orEmpty()) }
 

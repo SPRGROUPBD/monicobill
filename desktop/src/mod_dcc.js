@@ -424,7 +424,7 @@
     const s = f.signatures || {};
     const sigBox = (img, lbl) => `<div class="sign-box">${isSafeImageSrc(img) ? `<img src="${img}" style="max-height:38px;display:block;margin:0 auto 3px;" />` : '<div style="height:38px;"></div>'}<div class="sign-line"></div><div class="sign-label">${lbl}</div></div>`;
     const html = `<div class="depot-print-paper">
-      <div class="report-header"><h3>MONICO PHARMA LIMITED</h3><p>${esc(f.depotName || depot.name)} Depot — DCC APPLICATION FORM (ডি সি সি আবেদন পত্র)</p></div>
+      ${typeof buildBillHeaderHtml === 'function' ? buildBillHeaderHtml('DCC APPLICATION FORM (ডি সি সি আবেদন পত্র)') : `<div class="report-header"><h3>${esc(getActiveCompany().name)}</h3><p>${esc(f.depotName || depot.name)} Depot — DCC APPLICATION FORM (ডি সি সি আবেদন পত্র)</p></div>`}
       <div class="report-meta"><span>Form No: <strong>${esc(f.formNumber)}</strong></span><span>Date: <strong>${esc(f.dateBangla || '')}</strong></span><span>Status: <strong>${esc(f.status)}</strong></span></div>
       <table class="report-table">
         <tbody>

@@ -201,8 +201,11 @@ fun LoginScreen(
                   Column(modifier = Modifier.weight(1f)) {
                     Text(found.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                      if (found.role == com.example.model.UserRole.SYSTEMADMIN) "All Depots • ${found.userId}"
-                      else "${found.depot.ifBlank { "Assigned" }} Depot • ${found.userId}",
+                      when (found.role) {
+                        com.example.model.UserRole.SYSTEMADMIN -> "All Companies • ${found.userId}"
+                        com.example.model.UserRole.POWERADMIN -> "${found.companyName.ifBlank { "Company" }} • Power Admin • ${found.userId}"
+                        else -> "${found.depot.ifBlank { "Assigned" }} Depot • ${found.userId}"
+                      },
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

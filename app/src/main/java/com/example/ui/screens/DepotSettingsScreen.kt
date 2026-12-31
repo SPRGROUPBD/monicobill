@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.FirebaseConfig
 import com.example.model.AppUser
+import com.example.model.CompanyConfig
 import com.example.model.DepotConfig
 import com.example.model.UserRole
 import com.example.ui.components.ConfirmDialog
@@ -82,6 +84,9 @@ import com.example.viewmodel.AppUiState
 @Composable
 fun DepotSettingsScreen(
   state: AppUiState,
+  onSelectCompanyFilter: (String) -> Unit,
+  onSaveCompany: (CompanyConfig, String, Boolean) -> Unit,
+  onDeleteCompany: (CompanyConfig) -> Unit,
   onSelectActiveDepot: (DepotConfig) -> Unit,
   onSaveDepot: (DepotConfig, Boolean, Boolean) -> Unit,
   onDeleteDepot: (DepotConfig) -> Unit,
@@ -93,18 +98,42 @@ fun DepotSettingsScreen(
   onDeleteUser: (DepotConfig, AppUser) -> Unit,
 ) {
   val currentUser = state.currentUser ?: return
-  val isSystemAdmin = currentUser.role == UserRole.SYSTEMADMIN || currentUser.role == UserRole.ADMIN
-  val selectableRoles = remember { UserRole.entries.filter { it != UserRole.SYSTEMADMIN } }
+  // Strict role separation: DIC (ADMIN) is depot-scoped only and CANNOT manage companies or switch/edit depots.
+  val isSystemAdmin = currentUser.role == UserRole.SYSTEMADMIN
+  val isPowerAdmin = currentUser.role == UserRole.POWERADMIN
+  val canManageDepots = isSystemAdmin || isPowerAdmin
+  val selectableRoles = remember {
+    UserRole.entries.filter { it != UserRole.SYSTEMADMIN && it != UserRole.POWERADMIN }
+  }
 
   val context = LocalContext.current
 
-  // Depot CRUD form state (System Admin & DIC)
+  val activeCompanyFilterId = if (isPowerAdmin) {
+    currentUser.companyId.ifBlank { state.activeCompany.id }
+  } else {
+    state.selectedCompanyFilterId.ifBlank { state.activeCompany.id }
+  }
+  val filteredCompany = remember(state.companies, activeCompanyFilterId) {
+    state.companies.firstOrNull { it.id.equals(activeCompanyFilterId, ignoreCase = true) }
+      ?: state.activeCompany
+  }
+  val visibleDepots = remember(state.depots, activeCompanyFilterId, isSystemAdmin, isPowerAdmin, state.activeDepot) {
+    when {
+      isSystemAdmin || isPowerAdmin -> state.depots.filter { it.companyId.equals(activeCompanyFilterId, ignoreCase = true) }
+      else -> listOf(state.activeDepot)
+    }
+  }
+
+  var editingCompany by remember { mutableStateOf<CompanyConfig?>(null) }
+
+  // Depot CRUD form state (System Admin & Power Admin only)
   var editingDepotId by remember { mutableStateOf<String?>(null) }
   var editingIsDefault by remember { mutableStateOf(false) }
   var editingCreatedAt by remember { mutableStateOf(0L) }
   var dCode by remember { mutableStateOf("") }
   var dName by remember { mutableStateOf("") }
   var dAddress by remember { mutableStateOf("") }
+  var dPhone by remember { mutableStateOf("") }
   var dApiKey by remember { mutableStateOf("") }
   var dAuthDomain by remember { mutableStateOf("") }
   var dUrl by remember { mutableStateOf("") }
@@ -132,6 +161,7 @@ fun DepotSettingsScreen(
     dCode = depot.code
     dName = depot.name
     dAddress = depot.address
+    dPhone = depot.phone
     dApiKey = depot.apiKey
     dAuthDomain = depot.authDomain
     dUrl = depot.databaseUrl
@@ -150,21 +180,12 @@ fun DepotSettingsScreen(
   }
 
   fun applyImportedConfig(rawText: String) {
-    val res = FirebaseConfig.parseFirebaseConfigText(rawText)
-    res.onSuccess { cfg ->
+    FirebaseConfig.parseFirebaseConfigText(rawText).onSuccess { cfg ->
       when {
-        importTarget.startsWith("Attendance") -> {
-          if (cfg.databaseUrl.isNotBlank()) dAttDbUrl = cfg.databaseUrl
-        }
-        importTarget.startsWith("Damage") -> {
-          if (cfg.databaseUrl.isNotBlank()) dDmgDbUrl = cfg.databaseUrl
-        }
-        importTarget.startsWith("DCC") -> {
-          if (cfg.databaseUrl.isNotBlank()) dDccDbUrl = cfg.databaseUrl
-        }
-        importTarget.startsWith("Doctor Honorarium") -> {
-          if (cfg.databaseUrl.isNotBlank()) dHonDbUrl = cfg.databaseUrl
-        }
+        importTarget.startsWith("Attendance") -> if (cfg.databaseUrl.isNotBlank()) dAttDbUrl = cfg.databaseUrl
+        importTarget.startsWith("Damage") -> if (cfg.databaseUrl.isNotBlank()) dDmgDbUrl = cfg.databaseUrl
+        importTarget.startsWith("DCC") -> if (cfg.databaseUrl.isNotBlank()) dDccDbUrl = cfg.databaseUrl
+        importTarget.startsWith("Doctor Honorarium") -> if (cfg.databaseUrl.isNotBlank()) dHonDbUrl = cfg.databaseUrl
         else -> {
           if (cfg.apiKey.isNotBlank()) dApiKey = cfg.apiKey
           if (cfg.authDomain.isNotBlank()) dAuthDomain = cfg.authDomain
@@ -178,7 +199,7 @@ fun DepotSettingsScreen(
       }
       depotErr = null
       importStatus = if (cfg.databaseUrl.isBlank()) {
-        "Imported from ${cfg.sourceType}. Please also enter Database URL."
+        "Imported from ${cfg.sourceType}. Leave DB URL blank to inherit company DB."
       } else {
         "Imported into $importTarget from ${cfg.sourceType}"
       }
@@ -192,16 +213,14 @@ fun DepotSettingsScreen(
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri: Uri? ->
     if (uri != null) {
-      val readRes = runCatching {
+      runCatching {
         context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
           ?: throw IllegalStateException("Could not read selected file")
-      }
-      readRes.onSuccess { content ->
-        applyImportedConfig(content)
-      }.onFailure { err ->
-        importStatus = null
-        depotErr = "File read error: ${err.message}"
-      }
+      }.onSuccess(::applyImportedConfig)
+        .onFailure { err ->
+          importStatus = null
+          depotErr = "File read error: ${err.message}"
+        }
     }
   }
 
@@ -209,21 +228,10 @@ fun DepotSettingsScreen(
     editingDepotId = null
     editingIsDefault = false
     editingCreatedAt = 0L
-    dCode = ""
-    dName = ""
-    dAddress = ""
-    dApiKey = ""
-    dAuthDomain = ""
-    dUrl = ""
-    dProjectId = ""
-    dStorageBucket = ""
-    dMessagingSenderId = ""
-    dAppId = ""
-    dMeasurementId = ""
-    dAttDbUrl = ""
-    dDmgDbUrl = ""
-    dDccDbUrl = ""
-    dHonDbUrl = ""
+    dCode = ""; dName = ""; dAddress = ""; dPhone = ""
+    dApiKey = ""; dAuthDomain = ""; dUrl = ""; dProjectId = ""
+    dStorageBucket = ""; dMessagingSenderId = ""; dAppId = ""; dMeasurementId = ""
+    dAttDbUrl = ""; dDmgDbUrl = ""; dDccDbUrl = ""; dHonDbUrl = ""
     importTarget = "Main Depot DB (All Modules)"
     dActive = true
     depotErr = null
@@ -232,9 +240,11 @@ fun DepotSettingsScreen(
   }
 
   // Depot-wise user management state
-  val selectedDepot = remember(state.depots, state.selectedDepotFilterId, state.activeDepot, isSystemAdmin) {
-    if (isSystemAdmin) {
-      state.depots.firstOrNull { it.id == state.selectedDepotFilterId } ?: state.activeDepot
+  val selectedDepot = remember(visibleDepots, state.selectedDepotFilterId, state.activeDepot, canManageDepots) {
+    if (canManageDepots) {
+      visibleDepots.firstOrNull { it.id == state.selectedDepotFilterId }
+        ?: visibleDepots.firstOrNull()
+        ?: state.activeDepot
     } else {
       state.activeDepot
     }
@@ -253,15 +263,8 @@ fun DepotSettingsScreen(
 
   fun resetUserForm() {
     editingUserKey = null
-    uId = ""
-    uName = ""
-    uPhone = ""
-    uUsername = ""
-    uEmail = ""
-    uPassword = ""
-    uRole = UserRole.USER
-    uPhotoUrl = ""
-    userErr = null
+    uId = ""; uName = ""; uPhone = ""; uUsername = ""; uEmail = ""; uPassword = ""
+    uRole = UserRole.USER; uPhotoUrl = ""; userErr = null
   }
 
   LazyColumn(
@@ -269,16 +272,70 @@ fun DepotSettingsScreen(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
+    // ---- SECTION 0: COMPANY & POWER ADMIN MANAGEMENT ----
+    if (isSystemAdmin) {
+      item {
+        SectionHeader(
+          title = "Companies & Power Admins (${state.companies.size})",
+          icon = Icons.Rounded.Business,
+          accent = NavyPrimary,
+        )
+      }
+      item {
+        CompanyFormCard(
+          isBusy = state.isBusy,
+          editingCompany = editingCompany,
+          onCancelEdit = { editingCompany = null },
+          onSaveCompany = { cfg, paPass, isEdit ->
+            onSaveCompany(cfg, paPass, isEdit)
+            editingCompany = null
+          },
+        )
+      }
+      items(state.companies, key = { "comp_${it.id}" }) { comp ->
+        CompanyListCard(
+          company = comp,
+          isSelected = comp.id.equals(activeCompanyFilterId, ignoreCase = true),
+          depotCount = state.depots.count { it.companyId.equals(comp.id, ignoreCase = true) },
+          onSelect = {
+            resetDepotForm()
+            resetUserForm()
+            onSelectCompanyFilter(comp.id)
+          },
+          onEdit = { editingCompany = comp },
+          onDelete = { onDeleteCompany(comp) },
+        )
+      }
+    } else if (isPowerAdmin) {
+      item {
+        SectionHeader(
+          title = "My Company",
+          icon = Icons.Rounded.Business,
+          accent = NavyPrimary,
+        )
+      }
+      item {
+        ReadOnlyCompanyCard(
+          company = filteredCompany,
+          subtitle = "Power Admin • Manage depots strictly inside your company",
+        )
+      }
+    }
+
     // ---- SECTION 1: DEPOT & DATABASE MANAGEMENT ----
     item {
       SectionHeader(
-        title = if (isSystemAdmin) "Depot & Database Management" else "Assigned Depot",
+        title = if (canManageDepots) {
+          "Depots for ${filteredCompany.name} (${visibleDepots.size})"
+        } else {
+          "Assigned Depot"
+        },
         icon = Icons.Rounded.Storage,
         accent = NavyPrimary,
       )
     }
 
-    if (isSystemAdmin) {
+    if (canManageDepots) {
       item {
         Surface(
           shape = RoundedCornerShape(16.dp),
@@ -295,39 +352,54 @@ fun DepotSettingsScreen(
               Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = TealAccent, modifier = Modifier.size(20.dp))
                 Text(
-                  if (editingDepotId == null) "Add Depot Database" else "Edit Depot Database",
+                  if (editingDepotId == null) "Add Depot (${filteredCompany.name})" else "Edit Depot (${filteredCompany.name})",
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.Bold,
                   color = NavyPrimary,
                 )
               }
               if (editingDepotId != null) {
-                OutlinedButton(
-                  onClick = ::resetDepotForm,
-                  modifier = Modifier.testTag("depot_cancel_edit_btn"),
-                ) {
+                OutlinedButton(onClick = ::resetDepotForm, modifier = Modifier.testTag("depot_cancel_edit_btn")) {
                   Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                   Spacer(Modifier.width(4.dp))
                   Text("Cancel")
                 }
               }
             }
+
+            if (isSystemAdmin && state.companies.size > 1) {
+              DropdownField(
+                label = "Company Filter",
+                selected = filteredCompany.name,
+                options = state.companies.map { it.name },
+                onSelected = { nm ->
+                  state.companies.firstOrNull { it.name == nm }?.let { c ->
+                    resetDepotForm()
+                    resetUserForm()
+                    onSelectCompanyFilter(c.id)
+                  }
+                },
+                modifier = Modifier.fillMaxWidth().testTag("depot_company_filter_dropdown"),
+              )
+            }
+
             Text(
-              "Choose a depot to configure, then import google-services.json or paste config. Any database uploaded for a depot is automatically routed whenever that depot is active or signed in.",
+              "Each depot is strictly isolated. Leave Database URL blank to automatically inherit ${filteredCompany.name}'s database URL under an isolated path.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
             DropdownField(
               label = "Upload For Depot",
               selected = editingDepotId?.let { id ->
-                state.depots.firstOrNull { it.id == id }?.let { "${it.name} (${it.code})" }
-              } ?: "+ New Depot Database",
-              options = listOf("+ New Depot Database") + state.depots.map { "${it.name} (${it.code})" },
+                visibleDepots.firstOrNull { it.id == id }?.let { "${it.name} (${it.code})" }
+              } ?: "+ New Depot",
+              options = listOf("+ New Depot") + visibleDepots.map { "${it.name} (${it.code})" },
               onSelected = { lbl ->
-                if (lbl == "+ New Depot Database") {
+                if (lbl == "+ New Depot") {
                   resetDepotForm()
                 } else {
-                  state.depots.firstOrNull { "${it.name} (${it.code})" == lbl }?.let(::populateDepotForm)
+                  visibleDepots.firstOrNull { "${it.name} (${it.code})" == lbl }?.let(::populateDepotForm)
                 }
               },
               modifier = Modifier.fillMaxWidth().testTag("depot_upload_for_dropdown"),
@@ -347,9 +419,7 @@ fun DepotSettingsScreen(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               OutlinedButton(
-                onClick = {
-                  jsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                },
+                onClick = { jsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 modifier = Modifier.weight(1.3f).height(48.dp).testTag("depot_import_json_btn"),
               ) {
                 Icon(Icons.Rounded.UploadFile, contentDescription = "Import google-services.json", modifier = Modifier.size(18.dp))
@@ -357,10 +427,7 @@ fun DepotSettingsScreen(
                 Text("Import JSON", maxLines = 1)
               }
               OutlinedButton(
-                onClick = {
-                  pasteText = ""
-                  showPasteDialog = true
-                },
+                onClick = { pasteText = ""; showPasteDialog = true },
                 modifier = Modifier.weight(1f).height(48.dp).testTag("depot_paste_config_btn"),
               ) {
                 Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste Firebase config", modifier = Modifier.size(18.dp))
@@ -369,7 +436,7 @@ fun DepotSettingsScreen(
               }
             }
             if (!importStatus.isNullOrBlank()) {
-              val warn = importStatus!!.contains("Please also enter")
+              val warn = importStatus!!.contains("Leave DB URL")
               StatusPill(
                 text = importStatus!!,
                 bg = if (warn) MaterialTheme.colorScheme.tertiaryContainer else EmeraldSoft,
@@ -397,16 +464,23 @@ fun DepotSettingsScreen(
             OutlinedTextField(
               value = dAddress,
               onValueChange = { dAddress = it },
-              label = { Text("Address") },
-              placeholder = { Text("Depot street / area") },
+              label = { Text("Depot Address") },
+              placeholder = { Text("Depot street / area (shown on bill headers)") },
               singleLine = true,
               modifier = Modifier.fillMaxWidth().testTag("depot_address_input"),
+            )
+            OutlinedTextField(
+              value = dPhone,
+              onValueChange = { dPhone = it },
+              label = { Text("Depot Phone No") },
+              placeholder = { Text("Optional phone for bill headers") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("depot_phone_input"),
             )
             OutlinedTextField(
               value = dApiKey,
               onValueChange = { dApiKey = it },
               label = { Text("apiKey") },
-              placeholder = { Text("AIza...") },
               singleLine = true,
               modifier = Modifier.fillMaxWidth().testTag("depot_apikey_input"),
             )
@@ -414,59 +488,25 @@ fun DepotSettingsScreen(
               value = dAuthDomain,
               onValueChange = { dAuthDomain = it },
               label = { Text("authDomain") },
-              placeholder = { Text("my-depot.firebaseapp.com") },
               singleLine = true,
               modifier = Modifier.fillMaxWidth().testTag("depot_authdomain_input"),
             )
             OutlinedTextField(
               value = dUrl,
               onValueChange = { dUrl = it },
-              label = { Text("databaseURL *") },
-              placeholder = { Text("https://my-depot-default-rtdb.firebaseio.com") },
+              label = { Text("databaseURL (blank = inherit company DB)") },
+              placeholder = { Text(filteredCompany.databaseUrl.ifBlank { "https://my-depot-rtdb.firebaseio.com" }) },
               singleLine = true,
               modifier = Modifier.fillMaxWidth().testTag("depot_url_input"),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              OutlinedTextField(
-                value = dProjectId,
-                onValueChange = { dProjectId = it },
-                label = { Text("projectId") },
-                singleLine = true,
-                modifier = Modifier.weight(1f).testTag("depot_project_input"),
-              )
-              OutlinedTextField(
-                value = dMessagingSenderId,
-                onValueChange = { dMessagingSenderId = it },
-                label = { Text("messagingSenderId") },
-                singleLine = true,
-                modifier = Modifier.weight(1f).testTag("depot_sender_input"),
-              )
+              OutlinedTextField(dProjectId, { dProjectId = it }, label = { Text("projectId") }, singleLine = true, modifier = Modifier.weight(1f).testTag("depot_project_input"))
+              OutlinedTextField(dMessagingSenderId, { dMessagingSenderId = it }, label = { Text("messagingSenderId") }, singleLine = true, modifier = Modifier.weight(1f).testTag("depot_sender_input"))
             }
-            OutlinedTextField(
-              value = dStorageBucket,
-              onValueChange = { dStorageBucket = it },
-              label = { Text("storageBucket") },
-              placeholder = { Text("my-depot.firebasestorage.app") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("depot_bucket_input"),
-            )
-            OutlinedTextField(
-              value = dAppId,
-              onValueChange = { dAppId = it },
-              label = { Text("appId") },
-              placeholder = { Text("1:123456:android:abcdef") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("depot_appid_input"),
-            )
+            OutlinedTextField(dStorageBucket, { dStorageBucket = it }, label = { Text("storageBucket") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("depot_bucket_input"))
+            OutlinedTextField(dAppId, { dAppId = it }, label = { Text("appId") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("depot_appid_input"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-              OutlinedTextField(
-                value = dMeasurementId,
-                onValueChange = { dMeasurementId = it },
-                label = { Text("measurementId") },
-                placeholder = { Text("G-XXXXXXX") },
-                singleLine = true,
-                modifier = Modifier.weight(1f).testTag("depot_measurement_input"),
-              )
+              OutlinedTextField(dMeasurementId, { dMeasurementId = it }, label = { Text("measurementId") }, singleLine = true, modifier = Modifier.weight(1f).testTag("depot_measurement_input"))
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
                   checked = if (editingIsDefault) true else dActive,
@@ -476,39 +516,10 @@ fun DepotSettingsScreen(
                 Text("Active", style = MaterialTheme.typography.bodySmall)
               }
             }
-
-            OutlinedTextField(
-              value = dAttDbUrl,
-              onValueChange = { dAttDbUrl = it },
-              label = { Text("Attendance DB URL (optional)") },
-              placeholder = { Text("Auto uses main databaseURL") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("depot_att_url_input"),
-            )
-            OutlinedTextField(
-              value = dDmgDbUrl,
-              onValueChange = { dDmgDbUrl = it },
-              label = { Text("Damage & Repacking DB URL (optional)") },
-              placeholder = { Text("Auto uses main databaseURL") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("depot_dmg_url_input"),
-            )
-            OutlinedTextField(
-              value = dDccDbUrl,
-              onValueChange = { dDccDbUrl = it },
-              label = { Text("DCC Application DB URL (optional)") },
-              placeholder = { Text("Auto uses main databaseURL") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("depot_dcc_url_input"),
-            )
-            OutlinedTextField(
-              value = dHonDbUrl,
-              onValueChange = { dHonDbUrl = it },
-              label = { Text("Doctor Honorarium DB URL (optional)") },
-              placeholder = { Text("Auto uses main databaseURL") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth().testTag("depot_hon_url_input"),
-            )
+            OutlinedTextField(dAttDbUrl, { dAttDbUrl = it }, label = { Text("Attendance DB URL (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("depot_att_url_input"))
+            OutlinedTextField(dDmgDbUrl, { dDmgDbUrl = it }, label = { Text("Damage & Repacking DB URL (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("depot_dmg_url_input"))
+            OutlinedTextField(dDccDbUrl, { dDccDbUrl = it }, label = { Text("DCC Application DB URL (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("depot_dcc_url_input"))
+            OutlinedTextField(dHonDbUrl, { dHonDbUrl = it }, label = { Text("Doctor Honorarium DB URL (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("depot_hon_url_input"))
 
             if (!depotErr.isNullOrBlank()) {
               Text(depotErr!!, color = CrimsonErr, style = MaterialTheme.typography.bodySmall)
@@ -523,17 +534,17 @@ fun DepotSettingsScreen(
             }
 
             fun validateAndSubmit(activateNow: Boolean) {
-              val normalized = FirebaseConfig.normalizeDatabaseUrl(dUrl)
+              val rawOrInherited = dUrl.ifBlank { filteredCompany.databaseUrl }
+              val normalized = FirebaseConfig.normalizeDatabaseUrl(rawOrInherited)
               if (dCode.isBlank() || dName.isBlank()) {
                 depotErr = "Enter Depot Code and Depot Name"
                 return
               }
-              if (!FirebaseConfig.isValidFirebaseRtdbUrl(normalized)) {
-                depotErr = "Database URL must be https://*.firebasedatabase.app or https://*.firebaseio.com"
+              if (normalized.isBlank() || !FirebaseConfig.isValidFirebaseRtdbUrl(normalized)) {
+                depotErr = "Enter a valid Database URL or configure one on the company"
                 return
               }
-              val modUrls = listOf(dAttDbUrl, dDmgDbUrl, dDccDbUrl, dHonDbUrl)
-                .map { FirebaseConfig.normalizeDatabaseUrl(it) }
+              val modUrls = listOf(dAttDbUrl, dDmgDbUrl, dDccDbUrl, dHonDbUrl).map { FirebaseConfig.normalizeDatabaseUrl(it) }
               if (modUrls.any { it.isNotBlank() && !FirebaseConfig.isValidFirebaseRtdbUrl(it) }) {
                 depotErr = "Optional module DB URL must be https://*.firebasedatabase.app or https://*.firebaseio.com"
                 return
@@ -541,9 +552,11 @@ fun DepotSettingsScreen(
               depotErr = null
               val cfg = DepotConfig(
                 id = editingDepotId.orEmpty(),
+                companyId = filteredCompany.id,
                 code = dCode.trim().uppercase(),
                 name = dName.trim(),
                 address = dAddress.trim(),
+                phone = dPhone.trim(),
                 apiKey = dApiKey.trim(),
                 authDomain = dAuthDomain.trim(),
                 databaseUrl = normalized,
@@ -567,15 +580,15 @@ fun DepotSettingsScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               OutlinedButton(
                 onClick = {
-                  val normalized = FirebaseConfig.normalizeDatabaseUrl(dUrl)
+                  val normalized = FirebaseConfig.normalizeDatabaseUrl(dUrl.ifBlank { filteredCompany.databaseUrl })
                   if (!FirebaseConfig.isValidFirebaseRtdbUrl(normalized)) {
-                    depotErr = "Enter a valid https://*.firebasedatabase.app or https://*.firebaseio.com URL"
+                    depotErr = "Enter a valid Firebase RTDB URL"
                     return@OutlinedButton
                   }
                   depotErr = null
                   onTestConnection(normalized)
                 },
-                enabled = !state.isTestingDepot && dUrl.isNotBlank(),
+                enabled = !state.isTestingDepot && (dUrl.isNotBlank() || filteredCompany.databaseUrl.isNotBlank()),
                 modifier = Modifier.weight(0.9f).height(48.dp).testTag("depot_test_btn"),
               ) {
                 if (state.isTestingDepot) {
@@ -611,103 +624,73 @@ fun DepotSettingsScreen(
         }
       }
 
-      // Depot list
-      items(state.depots, key = { "depot_${it.id}" }) { depot ->
-        val isActiveDb = depot.id == state.activeDepot.id
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = if (isActiveDb) EmeraldSoft.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface,
-          border = BorderStroke(
-            width = if (isActiveDb) 1.5.dp else 1.dp,
-            color = if (isActiveDb) EmeraldOk else MaterialTheme.colorScheme.outlineVariant,
-          ),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  "${depot.name} (${depot.code})",
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = NavyPrimary,
-                )
-                if (depot.address.isNotBlank()) {
-                  Text(depot.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(
-                  depot.databaseUrl,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                val modLabels = listOfNotNull(
-                  if (depot.attendanceDbUrl.isNotBlank()) "Att DB" else null,
-                  if (depot.damageDbUrl.isNotBlank()) "Dmg DB" else null,
-                  if (depot.dccDbUrl.isNotBlank()) "DCC DB" else null,
-                  if (depot.honorariumDbUrl.isNotBlank()) "Hon DB" else null,
-                )
-                if (modLabels.isNotEmpty()) {
-                  Spacer(Modifier.height(4.dp))
-                  Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    modLabels.forEach { badge ->
-                      StatusPill(badge, MaterialTheme.colorScheme.secondaryContainer, NavyPrimary)
-                    }
+      if (visibleDepots.isEmpty()) {
+        item {
+          EmptyStateCard(
+            title = "No Depots in ${filteredCompany.name}",
+            subtitle = "Add the first depot above for this company.",
+          )
+        }
+      } else {
+        items(visibleDepots, key = { "depot_${it.id}" }) { depot ->
+          val isActiveDb = depot.id == state.activeDepot.id
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (isActiveDb) EmeraldSoft.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+              width = if (isActiveDb) 1.5.dp else 1.dp,
+              color = if (isActiveDb) EmeraldOk else MaterialTheme.colorScheme.outlineVariant,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("${depot.name} (${depot.code})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = NavyPrimary)
+                  val meta = listOf(depot.address, depot.phone).filter { it.isNotBlank() }.joinToString(" • ")
+                  if (meta.isNotBlank()) {
+                    Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                   }
+                  Text(depot.databaseUrl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  if (isActiveDb) StatusPill("Active DB", EmeraldSoft, EmeraldOk)
+                  else if (depot.isDefault) StatusPill("Default", MaterialTheme.colorScheme.primaryContainer, NavyPrimary)
+                  if (!depot.isActive) StatusPill("Disabled", CrimsonSoft, CrimsonErr)
                 }
               }
-              Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (isActiveDb) {
-                  StatusPill("Active DB", EmeraldSoft, EmeraldOk)
-                } else if (depot.isDefault) {
-                  StatusPill("Default", MaterialTheme.colorScheme.primaryContainer, NavyPrimary)
-                }
-                if (!depot.isActive) {
-                  StatusPill("Disabled", CrimsonSoft, CrimsonErr)
-                }
-              }
-            }
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              if (!isActiveDb) {
-                OutlinedButton(
-                  onClick = { onSelectActiveDepot(depot) },
-                  modifier = Modifier.height(48.dp).testTag("depot_use_${depot.id}"),
-                ) {
-                  Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(4.dp))
-                  Text("Use")
-                }
-              } else {
-                StatusPill("Loaded", EmeraldSoft, EmeraldOk)
-              }
-              Spacer(Modifier.weight(1f))
-              IconButton(
-                onClick = { onTestConnection(depot.databaseUrl) },
-                modifier = Modifier.testTag("depot_test_${depot.id}"),
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
               ) {
-                Icon(Icons.Rounded.NetworkCheck, contentDescription = "Test depot connection", tint = TealAccent)
-              }
-              IconButton(
-                onClick = { populateDepotForm(depot) },
-                modifier = Modifier.testTag("depot_edit_${depot.id}"),
-              ) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Edit depot", tint = AmberWarn)
-              }
-              if (!depot.isDefault && depot.id != FirebaseConfig.DEFAULT_DEPOT_ID) {
-                IconButton(
-                  onClick = { deleteDepotTarget = depot },
-                  modifier = Modifier.testTag("depot_delete_${depot.id}"),
-                ) {
-                  Icon(Icons.Rounded.Delete, contentDescription = "Delete depot", tint = CrimsonErr)
+                if (!isActiveDb) {
+                  OutlinedButton(
+                    onClick = { onSelectActiveDepot(depot) },
+                    modifier = Modifier.height(48.dp).testTag("depot_use_${depot.id}"),
+                  ) {
+                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Use")
+                  }
+                } else {
+                  StatusPill("Loaded", EmeraldSoft, EmeraldOk)
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { onTestConnection(depot.databaseUrl) }, modifier = Modifier.testTag("depot_test_${depot.id}")) {
+                  Icon(Icons.Rounded.NetworkCheck, contentDescription = "Test depot connection", tint = TealAccent)
+                }
+                IconButton(onClick = { populateDepotForm(depot) }, modifier = Modifier.testTag("depot_edit_${depot.id}")) {
+                  Icon(Icons.Rounded.Edit, contentDescription = "Edit depot", tint = AmberWarn)
+                }
+                if (!depot.isDefault && depot.id != FirebaseConfig.DEFAULT_DEPOT_ID) {
+                  IconButton(onClick = { deleteDepotTarget = depot }, modifier = Modifier.testTag("depot_delete_${depot.id}")) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Delete depot", tint = CrimsonErr)
+                  }
                 }
               }
             }
@@ -715,9 +698,15 @@ fun DepotSettingsScreen(
         }
       }
     } else {
-      // Read-only assigned depot card for Admin / Super Admin
+      // Read-only assigned depot card for DIC (ADMIN), RSM (SUPERADMIN), and DA (USER)
       item {
         val dep = state.activeDepot
+        val comp = state.activeCompany
+        ReadOnlyCompanyCard(
+          company = comp,
+          subtitle = "Isolated Depot Mode",
+        )
+        Spacer(Modifier.height(8.dp))
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = MaterialTheme.colorScheme.surface,
@@ -727,18 +716,16 @@ fun DepotSettingsScreen(
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = EmeraldOk, modifier = Modifier.size(20.dp))
-              Text(
-                "${dep.name} Depot (${dep.code})",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = NavyPrimary,
-              )
+              Text("${dep.name} Depot (${dep.code})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = NavyPrimary)
             }
             if (dep.address.isNotBlank()) {
               Text(dep.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (dep.phone.isNotBlank()) {
+              Text("Phone: ${dep.phone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Text(
-              "Connected strictly to your assigned depot database. Only System Admin or DIC can add, edit, or switch depot databases.",
+              "Connected strictly to your assigned depot database. Only System Admin or your company's Power Admin can manage or switch depots.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -766,14 +753,13 @@ fun DepotSettingsScreen(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          if (isSystemAdmin && state.depots.isNotEmpty()) {
+          if (canManageDepots && visibleDepots.isNotEmpty()) {
             DropdownField(
               label = "Target Depot Database",
               selected = "${selectedDepot.name} (${selectedDepot.code})",
-              options = state.depots.map { "${it.name} (${it.code})" },
+              options = visibleDepots.map { "${it.name} (${it.code})" },
               onSelected = { lbl ->
-                val chosen = state.depots.firstOrNull { "${it.name} (${it.code})" == lbl }
-                if (chosen != null) {
+                visibleDepots.firstOrNull { "${it.name} (${it.code})" == lbl }?.let { chosen ->
                   resetUserForm()
                   onFilterDepotChanged(chosen.id)
                 }
@@ -810,37 +796,12 @@ fun DepotSettingsScreen(
           }
 
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-              value = uId,
-              onValueChange = { uId = it },
-              label = { Text("User ID *") },
-              placeholder = { Text("DA-001") },
-              singleLine = true,
-              modifier = Modifier.weight(0.9f).testTag("depot_user_id_input"),
-            )
-            OutlinedTextField(
-              value = uName,
-              onValueChange = { uName = it },
-              label = { Text("Full Name *") },
-              singleLine = true,
-              modifier = Modifier.weight(1.3f).testTag("depot_user_name_input"),
-            )
+            OutlinedTextField(uId, { uId = it }, label = { Text("User ID *") }, placeholder = { Text("DA-001") }, singleLine = true, modifier = Modifier.weight(0.9f).testTag("depot_user_id_input"))
+            OutlinedTextField(uName, { uName = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.weight(1.3f).testTag("depot_user_name_input"))
           }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-              value = uPhone,
-              onValueChange = { uPhone = it },
-              label = { Text("Phone") },
-              singleLine = true,
-              modifier = Modifier.weight(1f),
-            )
-            OutlinedTextField(
-              value = uUsername,
-              onValueChange = { uUsername = it },
-              label = { Text("Username *") },
-              singleLine = true,
-              modifier = Modifier.weight(1f).testTag("depot_user_username_input"),
-            )
+            OutlinedTextField(uPhone, { uPhone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(uUsername, { uUsername = it }, label = { Text("Username *") }, singleLine = true, modifier = Modifier.weight(1f).testTag("depot_user_username_input"))
           }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DropdownField(
@@ -850,13 +811,7 @@ fun DepotSettingsScreen(
               onSelected = { lbl -> uRole = selectableRoles.firstOrNull { it.label == lbl } ?: UserRole.USER },
               modifier = Modifier.weight(1f),
             )
-            OutlinedTextField(
-              value = uEmail,
-              onValueChange = { uEmail = it },
-              label = { Text("Email (optional)") },
-              singleLine = true,
-              modifier = Modifier.weight(1.2f),
-            )
+            OutlinedTextField(uEmail, { uEmail = it }, label = { Text("Email (optional)") }, singleLine = true, modifier = Modifier.weight(1.2f))
           }
           OutlinedTextField(
             value = uPassword,
@@ -866,13 +821,7 @@ fun DepotSettingsScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("depot_user_password_input"),
           )
-          OutlinedTextField(
-            value = uPhotoUrl,
-            onValueChange = { uPhotoUrl = it },
-            label = { Text("Photo URL (https://...)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-          )
+          OutlinedTextField(uPhotoUrl, { uPhotoUrl = it }, label = { Text("Photo URL (https://...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
           if (!userErr.isNullOrBlank()) {
             Text(userErr!!, color = CrimsonErr, style = MaterialTheme.typography.bodySmall)
           }
@@ -939,16 +888,10 @@ fun DepotSettingsScreen(
             Row {
               IconButton(
                 onClick = {
-                  editingUserKey = u.key
-                  uId = u.userId
-                  uName = u.name
-                  uPhone = u.phone
-                  uUsername = u.username
-                  uEmail = u.email
-                  uPassword = ""
-                  uRole = if (u.role == UserRole.SYSTEMADMIN) UserRole.ADMIN else u.role
-                  uPhotoUrl = u.photoUrl
-                  userErr = null
+                  editingUserKey = u.key; uId = u.userId; uName = u.name; uPhone = u.phone
+                  uUsername = u.username; uEmail = u.email; uPassword = ""
+                  uRole = if (u.role == UserRole.SYSTEMADMIN || u.role == UserRole.POWERADMIN) UserRole.ADMIN else u.role
+                  uPhotoUrl = u.photoUrl; userErr = null
                 },
               ) { Icon(Icons.Rounded.Edit, contentDescription = "Edit user", tint = AmberWarn) }
               IconButton(onClick = { onToggleUserActive(selectedDepot, u) }) {
@@ -958,8 +901,10 @@ fun DepotSettingsScreen(
                   tint = if (u.isActive) AmberWarn else EmeraldOk,
                 )
               }
-              IconButton(onClick = { deleteUserTarget = u }) {
-                Icon(Icons.Rounded.Delete, contentDescription = "Delete user", tint = CrimsonErr)
+              if (u.role != UserRole.SYSTEMADMIN && u.role != UserRole.POWERADMIN) {
+                IconButton(onClick = { deleteUserTarget = u }) {
+                  Icon(Icons.Rounded.Delete, contentDescription = "Delete user", tint = CrimsonErr)
+                }
               }
             }
           }
@@ -972,13 +917,10 @@ fun DepotSettingsScreen(
   deleteDepotTarget?.let { depot ->
     ConfirmDialog(
       title = "Delete Depot",
-      message = "Remove \"${depot.name}\" (${depot.code}) from the depot registry? Its external Firebase database data will not be wiped, only unlinked.",
+      message = "Remove \"${depot.name}\" (${depot.code}) from ${filteredCompany.name}?",
       confirmLabel = "Delete",
       isDanger = true,
-      onConfirm = {
-        onDeleteDepot(depot)
-        deleteDepotTarget = null
-      },
+      onConfirm = { onDeleteDepot(depot); deleteDepotTarget = null },
       onDismiss = { deleteDepotTarget = null },
     )
   }
@@ -988,34 +930,21 @@ fun DepotSettingsScreen(
       onDismissRequest = { showPasteDialog = false },
       title = { Text("Paste Firebase Config", fontWeight = FontWeight.Bold) },
       text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
-            "Paste google-services.json or a Firebase config block (apiKey, authDomain, databaseURL, projectId, storageBucket, messagingSenderId, appId, measurementId).",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          OutlinedTextField(
-            value = pasteText,
-            onValueChange = { pasteText = it },
-            label = { Text("JSON or JS Config") },
-            minLines = 6,
-            maxLines = 10,
-            modifier = Modifier.fillMaxWidth().testTag("depot_paste_textarea"),
-          )
-        }
+        OutlinedTextField(
+          value = pasteText,
+          onValueChange = { pasteText = it },
+          label = { Text("JSON or JS Config") },
+          minLines = 6,
+          maxLines = 10,
+          modifier = Modifier.fillMaxWidth().testTag("depot_paste_textarea"),
+        )
       },
       confirmButton = {
-        Button(
-          onClick = {
-            applyImportedConfig(pasteText)
-            showPasteDialog = false
-          },
-          modifier = Modifier.testTag("depot_paste_apply_btn"),
-        ) { Text("Apply") }
+        Button(onClick = { applyImportedConfig(pasteText); showPasteDialog = false }, modifier = Modifier.testTag("depot_paste_apply_btn")) {
+          Text("Apply")
+        }
       },
-      dismissButton = {
-        TextButton(onClick = { showPasteDialog = false }) { Text("Cancel") }
-      },
+      dismissButton = { TextButton(onClick = { showPasteDialog = false }) { Text("Cancel") } },
     )
   }
 
@@ -1025,10 +954,7 @@ fun DepotSettingsScreen(
       message = "Permanently delete ${u.name} (${u.userId}) from ${selectedDepot.name} Depot?",
       confirmLabel = "Delete",
       isDanger = true,
-      onConfirm = {
-        onDeleteUser(selectedDepot, u)
-        deleteUserTarget = null
-      },
+      onConfirm = { onDeleteUser(selectedDepot, u); deleteUserTarget = null },
       onDismiss = { deleteUserTarget = null },
     )
   }

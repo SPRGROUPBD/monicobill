@@ -66,7 +66,7 @@ fun BankDashboardScreen(
   onDeleteDeposit: (String) -> Unit,
 ) {
   val role = state.currentUser?.role
-  val canEdit = role == UserRole.ADMIN || role == UserRole.SYSTEMADMIN
+  val canEdit = role == UserRole.ADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
   val monthDeposits = remember(state.bankDeposits, state.globalMonth) {
     state.bankDeposits.filter { it.month == state.globalMonth || it.date.startsWith(state.globalMonth) }
   }
@@ -131,10 +131,10 @@ fun BankDepositEntryScreen(
   onSaveDeposit: (BankDeposit) -> Unit,
 ) {
   val role = state.currentUser?.role
-  val canEdit = role == UserRole.ADMIN || role == UserRole.SYSTEMADMIN
+  val canEdit = role == UserRole.ADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
   if (!canEdit) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-      EmptyStateCard("Read-Only Access", "Only Admin (DIC) or System Admin can add bank deposits.")
+      EmptyStateCard("Read-Only Access", "Only Admin (DIC), Power Admin, or System Admin can add bank deposits.")
     }
     return
   }
@@ -216,7 +216,7 @@ fun BankManageScreen(
   onDeleteBank: (String) -> Unit,
 ) {
   val role = state.currentUser?.role
-  val canEdit = role == UserRole.ADMIN || role == UserRole.SYSTEMADMIN
+  val canEdit = role == UserRole.ADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
   var editingId by remember { mutableStateOf("") }
   var name by remember { mutableStateOf("") }
   var accNo by remember { mutableStateOf("") }

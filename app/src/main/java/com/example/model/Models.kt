@@ -4,6 +4,7 @@ enum class UserRole(val key: String, val label: String, val shortLabel: String) 
   USER("user", "Delivery Assistant", "DA"),
   ADMIN("admin", "Admin (DIC)", "DIC"),
   SUPERADMIN("superadmin", "Super Admin (RSM)", "RSM"),
+  POWERADMIN("poweradmin", "Power Admin", "PA"),
   SYSTEMADMIN("systemadmin", "System Admin", "SYS");
 
   companion object {
@@ -68,11 +69,40 @@ enum class AppTab(val label: String, val suite: AppSuite) {
 
 enum class SyncState { CONNECTING, SYNCED, OFFLINE, ERROR }
 
+data class CompanyConfig(
+  val id: String,
+  val name: String = "",
+  val address: String = "",
+  val phone: String = "",
+  val logo: String = "",
+  val powerAdminKey: String = "",
+  val powerAdminId: String = "",
+  val powerAdminName: String = "",
+  val apiKey: String = "",
+  val authDomain: String = "",
+  val databaseUrl: String = "",
+  val projectId: String = "",
+  val storageBucket: String = "",
+  val messagingSenderId: String = "",
+  val appId: String = "",
+  val measurementId: String = "",
+  val attendanceDbUrl: String = "",
+  val damageDbUrl: String = "",
+  val dccDbUrl: String = "",
+  val honorariumDbUrl: String = "",
+  val isDefault: Boolean = false,
+  val isActive: Boolean = true,
+  val createdAt: Long = 0L,
+  val updatedAt: Long = 0L,
+)
+
 data class DepotConfig(
   val id: String,
+  val companyId: String = "monico",
   val code: String = "",
   val name: String = "",
   val address: String = "",
+  val phone: String = "",
   val apiKey: String = "",
   val authDomain: String = "",
   val databaseUrl: String = "",
@@ -107,6 +137,8 @@ data class AppUser(
   val userId: String = "",
   val name: String = "",
   val phone: String = "",
+  val companyId: String = "",
+  val companyName: String = "",
   val depot: String = "Kushtia",
   val depotId: String = "",
   val username: String = "",

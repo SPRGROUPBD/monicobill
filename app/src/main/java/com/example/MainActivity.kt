@@ -104,8 +104,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppSuite
 import com.example.model.AppTab
 import com.example.model.AppUser
+import com.example.model.CompanyConfig
 import com.example.model.DepotConfig
 import com.example.model.UserRole
+import com.example.util.ImageCodec
 import com.example.ui.components.RolePill
 import com.example.ui.components.SyncBadge
 import com.example.ui.components.UserAvatar
@@ -193,7 +195,7 @@ private fun allowedTabs(role: UserRole, suite: AppSuite): List<AppTab> = when (s
       AppTab.DELIVERY_SUMMARY,
       AppTab.DELIVERY_TOPSHEET,
     )
-    UserRole.SYSTEMADMIN -> listOf(
+    UserRole.POWERADMIN, UserRole.SYSTEMADMIN -> listOf(
       AppTab.DELIVERY_DASHBOARD,
       AppTab.DELIVERY_ENTRY,
       AppTab.DELIVERY_HISTORY,
@@ -385,6 +387,7 @@ private fun AuthenticatedShell(
       topBar = {
         AppHeaderBar(
           user = user,
+          activeCompany = state.activeCompany,
           depots = state.depots,
           activeDepot = state.activeDepot,
           activeSuite = effectiveSuite,
@@ -589,6 +592,9 @@ private fun AuthenticatedShell(
               )
               AppTab.DEPOT_SETTINGS -> DepotSettingsScreen(
                 state = state,
+                onSelectCompanyFilter = vm::setSelectedCompanyFilter,
+                onSaveCompany = vm::saveCompany,
+                onDeleteCompany = vm::deleteCompany,
                 onSelectActiveDepot = vm::selectActiveDepot,
                 onSaveDepot = vm::saveDepot,
                 onDeleteDepot = vm::deleteDepot,
@@ -743,6 +749,7 @@ private fun AuthenticatedShell(
 @Composable
 private fun AppHeaderBar(
   user: AppUser,
+  activeCompany: CompanyConfig,
   depots: List<DepotConfig>,
   activeDepot: DepotConfig,
   activeSuite: AppSuite,
@@ -757,7 +764,16 @@ private fun AppHeaderBar(
 ) {
   var profileMenuOpen by remember { mutableStateOf(false) }
   var depotMenuOpen by remember { mutableStateOf(false) }
-  val canSwitchDepot = user.role == UserRole.SYSTEMADMIN || user.role == UserRole.ADMIN
+  // Strict isolation: only System Admin and Power Admin can switch depots (DIC is locked to assigned depot)
+  val canSwitchDepot = user.role == UserRole.SYSTEMADMIN || user.role == UserRole.POWERADMIN
+  val switchableDepots = remember(depots, user) {
+    when (user.role) {
+      UserRole.SYSTEMADMIN -> depots.filter { it.isActive }
+      UserRole.POWERADMIN -> depots.filter { it.isActive && it.companyId.equals(user.companyId, ignoreCase = true) }
+      else -> emptyList()
+    }
+  }
+  val compLogoBitmap = remember(activeCompany.logo) { ImageCodec.decodeDataUrl(activeCompany.logo) }
 
   Surface(
     color = NavyDeep,
@@ -790,20 +806,30 @@ private fun AppHeaderBar(
             shadowElevation = 2.dp,
             modifier = Modifier.size(38.dp),
           ) {
-            Image(
-              painter = painterResource(id = R.drawable.accudesk_icon),
-              contentDescription = "AccuDesk",
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.fillMaxSize(),
-            )
+            if (compLogoBitmap != null) {
+              Image(
+                bitmap = compLogoBitmap,
+                contentDescription = activeCompany.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            } else {
+              Image(
+                painter = painterResource(id = R.drawable.accudesk_icon),
+                contentDescription = "AccuDesk",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
           }
           Column {
             Text(
-              "AccuDesk",
+              activeCompany.name.ifBlank { "AccuDesk" },
               style = MaterialTheme.typography.titleMedium,
               color = Color.White,
               fontWeight = FontWeight.Bold,
               maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
             Text(
               "${activeDepot.name} Depot • ${user.role.shortLabel}",
@@ -816,7 +842,7 @@ private fun AppHeaderBar(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          if (canSwitchDepot && depots.isNotEmpty()) {
+          if (canSwitchDepot && switchableDepots.isNotEmpty()) {
             Box {
               Surface(
                 shape = RoundedCornerShape(10.dp),
@@ -837,7 +863,7 @@ private fun AppHeaderBar(
                 }
               }
               DropdownMenu(expanded = depotMenuOpen, onDismissRequest = { depotMenuOpen = false }) {
-                depots.filter { it.isActive }.forEach { depot ->
+                switchableDepots.forEach { depot ->
                   DropdownMenuItem(
                     text = {
                       Text(

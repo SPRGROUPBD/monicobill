@@ -107,6 +107,7 @@ private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, v
 fun RolePill(role: UserRole) {
   val (bg, fg) = when (role) {
     UserRole.SYSTEMADMIN -> Color(0xFF0F766E) to Color.White
+    UserRole.POWERADMIN -> Color(0xFF7C3AED) to Color.White
     UserRole.SUPERADMIN -> NavyDeep to Color.White
     UserRole.ADMIN -> EmeraldOk to Color.White
     UserRole.USER -> IndigoSoft to IndigoInfo

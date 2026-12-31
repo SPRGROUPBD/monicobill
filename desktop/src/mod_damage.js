@@ -519,10 +519,7 @@
     const dic = isSafeImageSrc(m.signatures?.dic) ? `<img src="${m.signatures.dic}" style="max-height:42px;display:block;margin:0 auto 4px;" />` : '';
     const sr = isSafeImageSrc(m.signatures?.srRsm) ? `<img src="${m.signatures.srRsm}" style="max-height:42px;display:block;margin:0 auto 4px;" />` : '';
     return `<div class="depot-print-paper">
-      <div class="report-header">
-        <h3>MONICO PHARMA LIMITED</h3>
-        <p>${esc(depot.name)} Depot — ${h.type === 'damage' ? 'PRODUCT DAMAGE DECLARATION FORM' : 'PRODUCT REPACKING REQUISITION'}</p>
-      </div>
+      ${typeof buildBillHeaderHtml === 'function' ? buildBillHeaderHtml(h.type === 'damage' ? 'PRODUCT DAMAGE DECLARATION FORM' : 'PRODUCT REPACKING REQUISITION') : `<div class="report-header"><h3>${esc(getActiveCompany().name)}</h3><p>${esc(depot.name)} Depot — ${h.type === 'damage' ? 'PRODUCT DAMAGE DECLARATION FORM' : 'PRODUCT REPACKING REQUISITION'}</p></div>`}
       <div class="report-meta"><span>Ref: <strong>${esc(h.ref)}</strong></span><span>Date: <strong>${esc(h.date)}</strong></span></div>
       <table class="report-table">
         <thead><tr><th>SL</th><th>Product Name</th><th>Pack</th><th>Batch</th><th>Mfg Date</th><th>Exp Date</th><th class="text-right">Qty</th><th class="text-right">MRP</th><th class="text-right">Value</th><th>Reason</th></tr></thead>

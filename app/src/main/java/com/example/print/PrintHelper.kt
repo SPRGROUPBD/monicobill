@@ -1,11 +1,15 @@
 package com.example.print
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.util.Base64
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -44,7 +48,58 @@ import java.io.IOException
  * preventing renderer process crashes on emulators and low-memory devices.
  */
 object PrintHelper {
-  private const val ADDRESS = "0004-01, Dr Anowarul Korim Sarok, Kanabiler More, Jugiya, Kushtia-7000"
+  private const val DEFAULT_COMPANY = "Monico Pharma Ltd"
+  private const val DEFAULT_DEPOT = "Kushtia"
+  private const val DEFAULT_ADDRESS = "04-01, Dr Anowarul Korim Sarok, Kanabiler More, Jugiya, Kushtia-7000"
+
+  data class PrintBrand(
+    val companyName: String = DEFAULT_COMPANY,
+    val companyAddress: String = DEFAULT_ADDRESS,
+    val companyPhone: String = "",
+    val companyLogo: String = "",
+    val depotName: String = DEFAULT_DEPOT,
+    val depotAddress: String = DEFAULT_ADDRESS,
+    val depotPhone: String = "",
+  ) {
+    val displayTitle: String get() = companyName.ifBlank { DEFAULT_COMPANY }.uppercase()
+    val displayDepot: String get() = depotName.ifBlank { DEFAULT_DEPOT }
+    val displayAddress: String get() = depotAddress.ifBlank { companyAddress }.ifBlank { DEFAULT_ADDRESS }
+    val displayPhone: String get() = depotPhone.ifBlank { companyPhone }
+  }
+
+  @Volatile
+  private var activeBrand: PrintBrand = PrintBrand()
+
+  @Volatile
+  private var cachedLogoKey: String = ""
+
+  @Volatile
+  private var cachedLogoBitmap: Bitmap? = null
+
+  fun setActiveBrand(brand: PrintBrand) {
+    activeBrand = brand
+    if (brand.companyLogo != cachedLogoKey) {
+      cachedLogoKey = brand.companyLogo
+      cachedLogoBitmap = decodeLogoDataUrl(brand.companyLogo)
+    }
+  }
+
+  private fun decodeLogoDataUrl(dataUrl: String): Bitmap? {
+    val raw = dataUrl.trim()
+    if (!raw.startsWith("data:image", ignoreCase = true)) return null
+    val comma = raw.indexOf(',')
+    if (comma < 0 || comma + 1 >= raw.length) return null
+    return runCatching {
+      val bytes = Base64.decode(raw.substring(comma + 1), Base64.DEFAULT)
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }.getOrNull()
+  }
+
+  private fun addressLine(): String {
+    val b = activeBrand
+    return if (b.displayPhone.isNotBlank()) "${b.displayAddress}  |  Phone: ${b.displayPhone}"
+    else b.displayAddress
+  }
 
   // ISO A4 in PostScript points (72 dpi)
   private const val A4_PORTRAIT_W = 595
@@ -180,7 +235,17 @@ object PrintHelper {
       typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
 
-    // Document Header
+    // Document Header (with optional Company Logo)
+    val logo = cachedLogoBitmap
+    val headerTop = MARGIN + 2f
+    if (logo != null && !logo.isRecycled) {
+      val maxH = 42f
+      val aspect = (logo.width.toFloat() / logo.height.coerceAtLeast(1).toFloat()).coerceIn(0.4f, 2.5f)
+      val drawW = (maxH * aspect).coerceAtMost(56f)
+      val drawH = drawW / aspect
+      val dst = RectF(MARGIN, headerTop + (maxH - drawH) / 2f, MARGIN + drawW, headerTop + (maxH + drawH) / 2f)
+      canvas.drawBitmap(logo, null, dst, null)
+    }
     val centerX = pageW / 2f
     canvas.drawText(spec.title, centerX, y, titlePaint)
     y += 14f
@@ -188,7 +253,7 @@ object PrintHelper {
     y += 12f
     canvas.drawText(spec.depotLine, centerX, y, subPaint.apply { textSize = 9.5f })
     y += 10f
-    canvas.drawText(ADDRESS, centerX, y, smallCenterPaint)
+    canvas.drawText(fitText(addressLine(), contentW - if (logo != null) 120f else 12f, smallCenterPaint), centerX, y, smallCenterPaint)
     y += 6f
     canvas.drawLine(MARGIN, y, pageW - MARGIN, y, heavyLinePaint)
     y += 8f
@@ -328,9 +393,9 @@ object PrintHelper {
     val costPct = if (b.invoiceVal > 0) String.format("%.2f%%", (b.totalAmount / b.invoiceVal) * 100.0) else "0%"
 
     return PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = "Delivery Expense Bill",
-      depotLine = "${b.depot} Depot",
+      depotLine = "${b.depot.ifBlank { activeBrand.displayDepot }} Depot",
       metaRows = listOf(
         listOf("DA: ${b.daName}", "Designation: Delivery Assistant", "Depot: ${b.depot}"),
         listOf("Dep: ${Formatters.fmtDateShort(b.depDate)}", "Ret: ${Formatters.fmtDateShort(b.retDate)}", "Bill Date: ${Formatters.fmtDateShort(b.submitDate)}"),
@@ -414,9 +479,9 @@ object PrintHelper {
     }
     val totalPct = if (tSales > 0) String.format("%.2f%%", (tNet / tSales) * 100.0) else "0.00%"
     val spec = PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = "Travels Allowance Bill Summary",
-      depotLine = "Kushtia Depot",
+      depotLine = "${activeBrand.displayDepot} Depot",
       metaRows = listOf(listOf("DA: $daName", "Designation: Delivery Assistant", "Month: $monthLabel")),
       columns = listOf(
         Col("Sl", 0.5f, Paint.Align.CENTER),
@@ -461,9 +526,9 @@ object PrintHelper {
     }
     val pct = if (tSo > 0) String.format("%.2f%%", (tT / tSo) * 100.0) else "0%"
     val spec = PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = "IOU Register",
-      depotLine = "Kushtia Depot",
+      depotLine = "${activeBrand.displayDepot} Depot",
       metaRows = listOf(listOf("Period: $periodLabel", "Filter: $filterInfo", "Entries: ${items.size}")),
       columns = listOf(
         Col("#", 0.4f, Paint.Align.CENTER),
@@ -494,9 +559,9 @@ object PrintHelper {
       listOf((i + 1).toString(), r.monthLabel, da, Formatters.fmtMoney(amt))
     }
     val spec = PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = "Travels Allowance Bill Summary — Month Wise Top Sheet",
-      depotLine = "Kushtia Depot",
+      depotLine = "${activeBrand.displayDepot} Depot",
       metaRows = listOf(listOf("Report ID: ${r.reportId}", "Month: ${r.monthLabel}", "Generated By: ${r.generatedBy}")),
       columns = listOf(
         Col("Sl", 0.6f, Paint.Align.CENTER),
@@ -517,9 +582,9 @@ object PrintHelper {
 
   fun printLunchBill(context: Context, b: LunchBill) {
     val spec = PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = "Lunch Bill",
-      depotLine = "Kushtia Depot",
+      depotLine = "${activeBrand.displayDepot} Depot",
       metaRows = listOf(
         listOf("Name: ${b.name}", "Bill Month: ${b.month}"),
         listOf("Department: Distribution", "Bill Date: ${Formatters.fmtDateDisplay(b.date)}"),
@@ -559,9 +624,9 @@ object PrintHelper {
 
   fun printCleaningBill(context: Context, b: CleaningBill) {
     val spec = PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = "Office Cleaning Bill",
-      depotLine = "Kushtia Depot",
+      depotLine = "${activeBrand.displayDepot} Depot",
       metaRows = listOf(
         listOf("Name: ${b.name}", "Bill No: ${b.billNo}"),
         listOf("Designation: ${b.designation}", "Bill Date: ${Formatters.fmtDateDisplay(b.date)}"),
@@ -582,9 +647,9 @@ object PrintHelper {
 
   fun printDinnerBill(context: Context, b: DinnerBill) {
     val spec = PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = "Dinner Bill",
-      depotLine = "Kushtia Depot",
+      depotLine = "${activeBrand.displayDepot} Depot",
       metaRows = listOf(
         listOf("Name: ${b.name}", "Bill Date: ${Formatters.fmtDateDisplay(b.date)}"),
         listOf("Location / Venue: ${b.location}"),
@@ -607,9 +672,9 @@ object PrintHelper {
 
   fun printHsabBill(context: Context, b: HsabBill) {
     val spec = PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = "Holiday Duty Allowance Bill",
-      depotLine = "Kushtia Depot",
+      depotLine = "${activeBrand.displayDepot} Depot",
       metaRows = listOf(
         listOf("Employee: ${b.name}", "Bill No: ${b.billNo}", "Bill Date: ${Formatters.fmtDateDisplay(b.date)}"),
         listOf("Designation: ${b.designation}", "Dept: ${b.department}", "Month: ${b.month}"),
@@ -680,9 +745,9 @@ object PrintHelper {
 
     val pages = rows.chunked(24).mapIndexed { idx, chunk ->
       PageSpec(
-        title = "MONICO PHARMA LTD",
+        title = activeBrand.displayTitle,
         subtitle = "Monthly Attendance 3-Row Register (IN / OUT / ATT)",
-        depotLine = "$depotName Depot — Page ${idx + 1}",
+        depotLine = "${depotName.ifBlank { activeBrand.displayDepot }} Depot — Page ${idx + 1}",
         metaRows = listOf(listOf("Month: $ym", "Start: ${config.startTime} / Late: ${config.lateTime}", "Active Staff: ${staff.count { it.active }}")),
         columns = cols,
         rows = chunk,
@@ -727,9 +792,9 @@ object PrintHelper {
       )
     }
     val spec = PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = "Monthly Attendance & Payroll Deduction Statement",
-      depotLine = "$depotName Depot",
+      depotLine = "${depotName.ifBlank { activeBrand.displayDepot }} Depot",
       metaRows = listOf(listOf("Salary Month: $ym", "Formula: 3 Late = 1 Day Deduct, Abs = Basic/Days × A", "Staff: ${rows.size}")),
       columns = listOf(
         Col("SL", 0.45f, Paint.Align.CENTER),
@@ -774,9 +839,9 @@ object PrintHelper {
       )
     }
     val spec = PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = if (isDmg) "DAMAGE STOCK RECEIPT / CHALLAN" else "REPACKING / CARTON CHANGE CHALLAN",
-      depotLine = "$depotName Depot",
+      depotLine = "${depotName.ifBlank { activeBrand.displayDepot }} Depot",
       metaRows = listOf(
         listOf("Challan Ref: ${challan.ref}", "Date: ${challan.date}", "Type: ${if (isDmg) "Damage" else "Repacking"}"),
       ),
@@ -821,9 +886,9 @@ object PrintHelper {
       listOf("Remarks", f.remarks.ifBlank { "-" }),
     )
     val spec = PageSpec(
-      title = "MONICO PHARMA LTD",
+      title = activeBrand.displayTitle,
       subtitle = "DIRECT CHEMIST CONTRACT (DCC) APPLICATION",
-      depotLine = "${f.depotName} Depot",
+      depotLine = "${f.depotName.ifBlank { activeBrand.displayDepot }} Depot",
       metaRows = listOf(
         listOf("Form No: ${f.formNumber}", "Date: ${f.dateBangla}", "DIC Date: ${f.dicDate}"),
       ),
@@ -875,9 +940,9 @@ object PrintHelper {
     }
     val pages = rows.chunked(12).mapIndexed { idx, chunk ->
       PageSpec(
-        title = "MONICO PHARMA LTD",
+        title = activeBrand.displayTitle,
         subtitle = "Doctor Honorarium Distribution Sheet (Page ${idx + 1})",
-        depotLine = "$depotName Depot",
+        depotLine = "${depotName.ifBlank { activeBrand.displayDepot }} Depot",
         metaRows = listOf(listOf("Month: $ym", "Total Doctors: ${activeDocs.size}", "Hold: ${holdups.size}")),
         columns = listOf(
           Col("SL", 0.45f, Paint.Align.CENTER),
@@ -931,9 +996,9 @@ object PrintHelper {
     }
     val pages = rows.chunked(8).mapIndexed { idx, chunk ->
       PageSpec(
-        title = "MONICO PHARMA LTD",
+        title = activeBrand.displayTitle,
         subtitle = "Pay Order & Bank Commission Statement (Page ${idx + 1})",
-        depotLine = "$depotName Depot",
+        depotLine = "${depotName.ifBlank { activeBrand.displayDepot }} Depot",
         metaRows = listOf(listOf("Month: $ym", "Total POs: ${payOrders.size}", "Cancelled: ${payOrders.count { it.isCancelled }}")),
         columns = listOf(
           Col("SL", 0.45f, Paint.Align.CENTER),
@@ -988,7 +1053,7 @@ object PrintHelper {
             val c = page.canvas
             val colW = (A4_PORTRAIT_W - MARGIN * 2f - 12f) / 2f
             val rowH = (A4_PORTRAIT_H - MARGIN * 2f - 36f) / 5f
-            c.drawText("MONICO PHARMA LTD — $depotName Depot ($ym) • Envelope Labels", MARGIN, MARGIN + 12f, boldPaint)
+            c.drawText("${activeBrand.displayTitle} — ${depotName.ifBlank { activeBrand.displayDepot }} Depot ($ym) • Envelope Labels", MARGIN, MARGIN + 12f, boldPaint)
             chunk.forEachIndexed { i, d ->
               val col = i % 2
               val row = i / 2

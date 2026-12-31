@@ -18,6 +18,8 @@ class SessionManager(context: Context) {
       .put("userId", user.userId)
       .put("name", user.name)
       .put("phone", user.phone)
+      .put("companyId", user.companyId)
+      .put("companyName", user.companyName)
       .put("depot", user.depot)
       .put("depotId", user.depotId)
       .put("username", user.username)
@@ -37,6 +39,8 @@ class SessionManager(context: Context) {
         userId = o.optString("userId"),
         name = o.optString("name"),
         phone = o.optString("phone"),
+        companyId = o.optString("companyId", ""),
+        companyName = o.optString("companyName", ""),
         depot = o.optString("depot", FirebaseConfig.DEFAULT_DEPOT_NAME),
         depotId = o.optString("depotId", ""),
         username = o.optString("username"),
@@ -55,8 +59,10 @@ class SessionManager(context: Context) {
     damageDbUrl: String = "",
     dccDbUrl: String = "",
     honorariumDbUrl: String = "",
+    companyId: String = FirebaseConfig.DEFAULT_COMPANY_ID,
   ) {
     prefs.edit()
+      .putString(KEY_ACTIVE_COMPANY_ID, companyId.ifBlank { FirebaseConfig.DEFAULT_COMPANY_ID })
       .putString(KEY_ACTIVE_DEPOT_ID, depotId)
       .putString(KEY_ACTIVE_DEPOT_URL, FirebaseConfig.normalizeDatabaseUrl(databaseUrl))
       .putString(KEY_ATT_DB_URL, FirebaseConfig.normalizeDatabaseUrl(attendanceDbUrl))
@@ -67,6 +73,9 @@ class SessionManager(context: Context) {
   }
 
   fun hasSavedActiveDepot(): Boolean = prefs.contains(KEY_ACTIVE_DEPOT_ID)
+
+  fun loadActiveCompanyId(): String = prefs.getString(KEY_ACTIVE_COMPANY_ID, FirebaseConfig.DEFAULT_COMPANY_ID).orEmpty()
+    .ifBlank { FirebaseConfig.DEFAULT_COMPANY_ID }
 
   fun loadActiveDepotId(): String = prefs.getString(KEY_ACTIVE_DEPOT_ID, FirebaseConfig.DEFAULT_DEPOT_ID).orEmpty()
     .ifBlank { FirebaseConfig.DEFAULT_DEPOT_ID }
@@ -88,6 +97,7 @@ class SessionManager(context: Context) {
   fun clearUser() {
     prefs.edit()
       .remove(KEY_USER)
+      .remove(KEY_ACTIVE_COMPANY_ID)
       .remove(KEY_ACTIVE_DEPOT_ID)
       .remove(KEY_ACTIVE_DEPOT_URL)
       .remove(KEY_ATT_DB_URL)
@@ -115,6 +125,7 @@ class SessionManager(context: Context) {
 
   companion object {
     private const val KEY_USER = "auth_user_v2"
+    private const val KEY_ACTIVE_COMPANY_ID = "active_company_id_v1"
     private const val KEY_ACTIVE_DEPOT_ID = "active_depot_id_v1"
     private const val KEY_ACTIVE_DEPOT_URL = "active_depot_url_v1"
     private const val KEY_ATT_DB_URL = "active_att_db_url_v1"

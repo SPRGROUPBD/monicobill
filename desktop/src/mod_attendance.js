@@ -744,7 +744,7 @@
 
   window.attImportDepotUsers = async () => {
     const m = ensureAttState();
-    const entries = Object.entries(state.users || {}).filter(([, u]) => u && u.isActive !== false && u.role !== 'systemadmin');
+    const entries = Object.entries(state.users || {}).filter(([, u]) => u && u.isActive !== false && u.role !== 'systemadmin' && u.role !== 'poweradmin');
     if (!entries.length) { toast('No active Depot Users found', true); return; }
     let added = 0;
     for (const [k, u] of entries) {
@@ -850,7 +850,7 @@
     const dicSig = isSafeImageSrc(m.signatures?.dic) ? `<img src="${m.signatures.dic}" style="max-height:42px;display:block;margin:0 auto 4px;" />` : '';
     const rsmSig = isSafeImageSrc(m.signatures?.rsm) ? `<img src="${m.signatures.rsm}" style="max-height:42px;display:block;margin:0 auto 4px;" />` : '';
     const html = `<div class="depot-print-paper">
-      <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Monthly 3-Row Attendance Report (${esc(monthLabel(ym))})</p></div>
+      ${typeof buildBillHeaderHtml === 'function' ? buildBillHeaderHtml(`Monthly 3-Row Attendance Report (${monthLabel(ym)})`) : `<div class="report-header"><h3>${esc(getActiveCompany().name)}</h3><p>${esc(depot.name)} Depot — Monthly 3-Row Attendance Report (${esc(monthLabel(ym))})</p></div>`}
       <table class="report-table" style="font-size:8px;">
         <thead><tr><th>SL</th><th>Employee</th><th>Row</th>${dayThs}<th>P</th><th>A</th><th>T</th><th>L</th><th>H</th><th>LET</th></tr></thead>
         <tbody>${rows}</tbody>
@@ -874,7 +874,7 @@
     const dicSig = isSafeImageSrc(m.signatures?.dic) ? `<img src="${m.signatures.dic}" style="max-height:42px;display:block;margin:0 auto 4px;" />` : '';
     const rsmSig = isSafeImageSrc(m.signatures?.rsm) ? `<img src="${m.signatures.rsm}" style="max-height:42px;display:block;margin:0 auto 4px;" />` : '';
     const html = `<div class="depot-print-paper">
-      <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Monthly Salary Sheet (${esc(monthLabel(ym))})</p></div>
+      ${typeof buildBillHeaderHtml === 'function' ? buildBillHeaderHtml(`Monthly Salary Sheet (${monthLabel(ym)})`) : `<div class="report-header"><h3>${esc(getActiveCompany().name)}</h3><p>${esc(depot.name)} Depot — Monthly Salary Sheet (${esc(monthLabel(ym))})</p></div>`}
       <table class="report-table">
         <thead><tr><th>SL</th><th>ID</th><th>Employee</th><th class="text-right">Basic</th><th>P</th><th>A</th><th>L</th><th>LET (LET/3)</th><th class="text-right">Daily</th><th class="text-right">Abs Deduct</th><th class="text-right">LET Deduct</th><th class="text-right">Net Payable</th></tr></thead>
         <tbody>${rows}</tbody>

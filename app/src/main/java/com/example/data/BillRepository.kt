@@ -9,6 +9,7 @@ import com.example.model.AttendanceRecord
 import com.example.model.BankDeposit
 import com.example.model.BankItem
 import com.example.model.CleaningBill
+import com.example.model.CompanyConfig
 import com.example.model.ConvBill
 import com.example.model.ConvIou
 import com.example.model.ConvLocation
@@ -64,7 +65,165 @@ class BillRepository(
   private val client: FirebaseRtdbClient,
   private val session: SessionManager,
 ) {
-  // ---- DEPOTS & MASTER REGISTRY ----
+  // ---- COMPANIES, DEPOTS & MASTER REGISTRY ----
+
+  suspend fun fetchCompanies(): Result<List<CompanyConfig>> = runCatching {
+    val root = client.getMasterObject("Companies").getOrNull()
+    val list = mutableListOf<CompanyConfig>()
+    if (root != null) {
+      val keys = root.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = root.optJSONObject(k) ?: continue
+        val c = parseCompany(k, o)
+        if (c.name.isNotBlank()) list.add(c)
+      }
+    }
+    if (list.none { it.isDefault || it.id == FirebaseConfig.DEFAULT_COMPANY_ID }) {
+      list.add(0, FirebaseConfig.defaultCompany())
+    }
+    list.sortedWith(compareByDescending<CompanyConfig> { it.isDefault }.thenBy { it.name.lowercase() })
+  }
+
+  suspend fun saveCompany(
+    company: CompanyConfig,
+    powerAdminPassword: String,
+    isEditing: Boolean,
+  ): Result<CompanyConfig> {
+    if (company.name.isBlank()) return Result.failure(IllegalArgumentException("Enter Company Name"))
+    if (company.powerAdminId.isBlank() && !company.isDefault) {
+      return Result.failure(IllegalArgumentException("Enter Power Admin ID"))
+    }
+    if (company.powerAdminName.isBlank() && !company.isDefault) {
+      return Result.failure(IllegalArgumentException("Enter Power Admin Name"))
+    }
+    if (!isEditing && !company.isDefault && powerAdminPassword.isBlank()) {
+      return Result.failure(IllegalArgumentException("Enter Power Admin Password"))
+    }
+    val cleanUrl = FirebaseConfig.normalizeDatabaseUrl(company.databaseUrl)
+    if (cleanUrl.isNotBlank() && !FirebaseConfig.isValidFirebaseRtdbUrl(cleanUrl)) {
+      return Result.failure(IllegalArgumentException("Company Database URL must be https://*.firebasedatabase.app or https://*.firebaseio.com"))
+    }
+    val cleanAtt = FirebaseConfig.normalizeDatabaseUrl(company.attendanceDbUrl)
+    val cleanDmg = FirebaseConfig.normalizeDatabaseUrl(company.damageDbUrl)
+    val cleanDcc = FirebaseConfig.normalizeDatabaseUrl(company.dccDbUrl)
+    val cleanHon = FirebaseConfig.normalizeDatabaseUrl(company.honorariumDbUrl)
+    listOf(cleanAtt, cleanDmg, cleanDcc, cleanHon).forEach { opt ->
+      if (opt.isNotBlank() && !FirebaseConfig.isValidFirebaseRtdbUrl(opt)) {
+        return Result.failure(IllegalArgumentException("Optional module DB URL must be https://*.firebasedatabase.app or https://*.firebaseio.com"))
+      }
+    }
+
+    val id = if (isEditing && company.id.isNotBlank()) company.id
+    else Formatters.sanitizeKey(company.name.trim().lowercase().replace(Regex("\\s+"), "_"))
+      .ifBlank { Formatters.newId("comp") }
+    val isDefault = company.isDefault || id == FirebaseConfig.DEFAULT_COMPANY_ID
+    val paId = company.powerAdminId.trim()
+    val paKey = company.powerAdminKey.ifBlank {
+      if (paId.isNotBlank()) "pa_${id}_${Formatters.sanitizeKey(paId)}" else ""
+    }
+    val now = System.currentTimeMillis()
+    val finalDbUrl = cleanUrl.ifBlank { if (isDefault) FirebaseConfig.DATABASE_URL.trimEnd('/') else "" }
+
+    val obj = JSONObject()
+      .put("id", id)
+      .put("name", company.name.trim())
+      .put("address", company.address.trim())
+      .put("phone", company.phone.trim())
+      .put("logo", company.logo.trim())
+      .put("powerAdminKey", paKey)
+      .put("powerAdminId", paId)
+      .put("powerAdminName", company.powerAdminName.trim())
+      .put("apiKey", company.apiKey.trim())
+      .put("authDomain", company.authDomain.trim())
+      .put("databaseUrl", finalDbUrl)
+      .put("projectId", company.projectId.trim())
+      .put("storageBucket", company.storageBucket.trim())
+      .put("messagingSenderId", company.messagingSenderId.trim())
+      .put("appId", company.appId.trim())
+      .put("measurementId", company.measurementId.trim())
+      .put("attendanceDbUrl", cleanAtt)
+      .put("damageDbUrl", cleanDmg)
+      .put("dccDbUrl", cleanDcc)
+      .put("honorariumDbUrl", cleanHon)
+      .put("isDefault", isDefault)
+      .put("isActive", if (isDefault) true else company.isActive)
+      .put("createdAt", if (company.createdAt > 0L) company.createdAt else now)
+      .put("updatedAt", now)
+
+    val saveRes = client.putMasterObject("Companies/$id", obj)
+    if (saveRes.isFailure) return Result.failure(saveRes.exceptionOrNull()!!)
+
+    // Create / update Power Admin account in Master Users & UserDirectory
+    if (paKey.isNotBlank() && paId.isNotBlank()) {
+      val paObj = JSONObject()
+        .put("userId", paId)
+        .put("username", paId)
+        .put("name", company.powerAdminName.trim().ifBlank { "${company.name.trim()} Admin" })
+        .put("phone", company.phone.trim())
+        .put("companyId", id)
+        .put("companyName", company.name.trim())
+        .put("depot", "ALL")
+        .put("depotId", "")
+        .put("role", UserRole.POWERADMIN.key)
+        .put("isActive", if (isDefault) true else company.isActive)
+      if (powerAdminPassword.isNotBlank()) {
+        paObj.put("passwordHash", Formatters.hashPassword(powerAdminPassword))
+      }
+      if (!isEditing) {
+        client.putMasterObject("Users/$paKey", paObj)
+        client.putMasterObject("UserDirectory/$paKey", paObj)
+      } else {
+        val existingPa = client.getMasterObject("Users/$paKey").getOrNull()
+        if (existingPa == null) {
+          client.putMasterObject("Users/$paKey", paObj)
+          client.putMasterObject("UserDirectory/$paKey", paObj)
+        } else {
+          client.patchMasterObject("Users/$paKey", paObj)
+          client.patchMasterObject("UserDirectory/$paKey", paObj)
+        }
+      }
+    }
+    return Result.success(parseCompany(id, obj))
+  }
+
+  suspend fun deleteCompany(company: CompanyConfig): Result<Unit> {
+    if (company.isDefault || company.id == FirebaseConfig.DEFAULT_COMPANY_ID) {
+      return Result.failure(IllegalArgumentException("Default Monico Pharma company cannot be deleted"))
+    }
+    if (company.powerAdminKey.isNotBlank()) {
+      client.deleteMaster("Users/${company.powerAdminKey}")
+      client.deleteMaster("UserDirectory/${company.powerAdminKey}")
+    }
+    return client.deleteMaster("Companies/${company.id}")
+  }
+
+  private fun parseCompany(key: String, o: JSONObject) = CompanyConfig(
+    id = o.optString("id", key).ifBlank { key },
+    name = o.optString("name", key),
+    address = o.optString("address", ""),
+    phone = o.optString("phone", ""),
+    logo = o.optString("logo", ""),
+    powerAdminKey = o.optString("powerAdminKey", ""),
+    powerAdminId = o.optString("powerAdminId", ""),
+    powerAdminName = o.optString("powerAdminName", ""),
+    apiKey = o.optString("apiKey", ""),
+    authDomain = o.optString("authDomain", ""),
+    databaseUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("databaseUrl", o.optString("databaseURL", ""))),
+    projectId = o.optString("projectId", ""),
+    storageBucket = o.optString("storageBucket", ""),
+    messagingSenderId = o.optString("messagingSenderId", ""),
+    appId = o.optString("appId", ""),
+    measurementId = o.optString("measurementId", ""),
+    attendanceDbUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("attendanceDbUrl", "")),
+    damageDbUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("damageDbUrl", "")),
+    dccDbUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("dccDbUrl", "")),
+    honorariumDbUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("honorariumDbUrl", "")),
+    isDefault = o.optBoolean("isDefault", key == FirebaseConfig.DEFAULT_COMPANY_ID),
+    isActive = o.optBoolean("isActive", true),
+    createdAt = o.optLong("createdAt", 0L),
+    updatedAt = o.optLong("updatedAt", 0L),
+  )
 
   suspend fun fetchDepots(): Result<List<DepotConfig>> = runCatching {
     val root = client.getMasterObject("Depots").getOrNull()
@@ -104,15 +263,19 @@ class BillRepository(
       }
     }
     val id = if (isEditing && depot.id.isNotBlank()) depot.id
-    else Formatters.sanitizeKey(depot.name.trim().lowercase().replace(Regex("\\s+"), "_"))
-      .ifBlank { Formatters.newId("depot") }
+    else Formatters.sanitizeKey(
+      "${depot.companyId.ifBlank { FirebaseConfig.DEFAULT_COMPANY_ID }}_${depot.name.trim().lowercase()}".replace(Regex("\\s+"), "_")
+    ).ifBlank { Formatters.newId("depot") }
     val now = System.currentTimeMillis()
     val isDefault = depot.isDefault || id == FirebaseConfig.DEFAULT_DEPOT_ID
+    val compId = if (isDefault) FirebaseConfig.DEFAULT_COMPANY_ID else depot.companyId.ifBlank { FirebaseConfig.DEFAULT_COMPANY_ID }
     val obj = JSONObject()
       .put("id", id)
+      .put("companyId", compId)
       .put("code", depot.code.trim().uppercase())
       .put("name", depot.name.trim())
       .put("address", depot.address.trim())
+      .put("phone", depot.phone.trim())
       .put("apiKey", depot.apiKey.trim())
       .put("authDomain", depot.authDomain.trim())
       .put("databaseUrl", cleanUrl)
@@ -145,8 +308,22 @@ class BillRepository(
 
   fun clearDepotCaches() = session.clearDepotCaches()
 
-  fun setActiveDatabase(depot: DepotConfig) {
-    client.setActiveDatabaseUrl(depot.databaseUrl)
+  /**
+   * Ensures strict depot-level isolation:
+   * - Default Kushtia depot keeps root paths for backward compatibility.
+   * - Any non-default depot sharing its RTDB URL with Master or another depot is scoped under DepotsData/{depotId}.
+   */
+  fun scopePrefixForDepot(depot: DepotConfig, allDepots: List<DepotConfig> = emptyList()): String {
+    if (depot.isDefault || depot.id == FirebaseConfig.DEFAULT_DEPOT_ID) return ""
+    val normUrl = FirebaseConfig.normalizeDatabaseUrl(depot.databaseUrl)
+    val sharesWithMaster = normUrl == FirebaseConfig.normalizeDatabaseUrl(client.masterBaseUrl)
+    val sharesWithOther = allDepots.count { FirebaseConfig.normalizeDatabaseUrl(it.databaseUrl) == normUrl } > 1
+    return if (sharesWithMaster || sharesWithOther) "DepotsData/${depot.id}" else ""
+  }
+
+  fun setActiveDatabase(depot: DepotConfig, allDepots: List<DepotConfig> = emptyList()) {
+    val scope = scopePrefixForDepot(depot, allDepots)
+    client.setActiveDatabaseUrl(depot.databaseUrl, scope)
     session.saveActiveDepot(
       depotId = depot.id,
       databaseUrl = depot.databaseUrl,
@@ -154,6 +331,7 @@ class BillRepository(
       damageDbUrl = depot.damageDbUrl,
       dccDbUrl = depot.dccDbUrl,
       honorariumDbUrl = depot.honorariumDbUrl,
+      companyId = depot.companyId,
     )
   }
 
@@ -162,9 +340,11 @@ class BillRepository(
 
   private fun parseDepot(key: String, o: JSONObject) = DepotConfig(
     id = o.optString("id", key).ifBlank { key },
+    companyId = o.optString("companyId", FirebaseConfig.DEFAULT_COMPANY_ID).ifBlank { FirebaseConfig.DEFAULT_COMPANY_ID },
     code = o.optString("code", ""),
     name = o.optString("name", key),
     address = o.optString("address", ""),
+    phone = o.optString("phone", ""),
     apiKey = o.optString("apiKey", ""),
     authDomain = o.optString("authDomain", ""),
     databaseUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("databaseUrl", o.optString("databaseURL", ""))),
@@ -223,10 +403,12 @@ class BillRepository(
       val dirUsers = client.getMasterObject("UserDirectory").getOrNull()
       matchUserInObject(dirUsers, q, null)?.let { return@runCatching it }
 
-      // 3. Check each active depot's own Users node
+      // 3. Check each active depot's own Users node (scoped if sharing DB)
       val depots = fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
       for (d in depots.filter { it.isActive && !it.isDefault }) {
-        val depotUsers = client.getObjectAtUrl(d.databaseUrl, "Users").getOrNull()
+        val scope = scopePrefixForDepot(d, depots)
+        val path = if (scope.isBlank()) "Users" else "$scope/Users"
+        val depotUsers = client.getObjectAtUrl(d.databaseUrl, path).getOrNull()
         matchUserInObject(depotUsers, q, d)?.let { return@runCatching it }
       }
 
@@ -238,6 +420,8 @@ class BillRepository(
           key = FirebaseConfig.SYSTEM_ADMIN_KEY,
           userId = FirebaseConfig.SYSTEM_ADMIN_ID,
           name = FirebaseConfig.SYSTEM_ADMIN_NAME,
+          companyId = "ALL",
+          companyName = "All Companies",
           depot = "ALL",
           depotId = "",
           username = FirebaseConfig.SYSTEM_ADMIN_ID,
@@ -354,7 +538,7 @@ class BillRepository(
 
   suspend fun checkUserStillActive(userKey: String): Boolean {
     if (userKey.isBlank()) return false
-    if (userKey == FirebaseConfig.SYSTEM_ADMIN_KEY) {
+    if (userKey == FirebaseConfig.SYSTEM_ADMIN_KEY || userKey.startsWith("pa_")) {
       val obj = client.getMasterObject("Users/$userKey").getOrNull() ?: return true
       return obj.optBoolean("isActive", true)
     }
@@ -374,22 +558,31 @@ class BillRepository(
     list.sortedBy { it.name.lowercase() }
   }
 
-  suspend fun fetchUsersForDepot(depot: DepotConfig): Result<List<AppUser>> =
-    client.getObjectAtUrl(depot.databaseUrl, "Users").map { root ->
+  suspend fun fetchUsersForDepot(depot: DepotConfig, allDepots: List<DepotConfig> = emptyList()): Result<List<AppUser>> {
+    val scope = scopePrefixForDepot(depot, allDepots)
+    val path = if (scope.isBlank()) "Users" else "$scope/Users"
+    return client.getObjectAtUrl(depot.databaseUrl, path).map { root ->
       val list = mutableListOf<AppUser>()
       if (root != null) {
         val keys = root.keys()
         while (keys.hasNext()) {
           val k = keys.next()
-          if (k == FirebaseConfig.SYSTEM_ADMIN_KEY) continue
+          if (k == FirebaseConfig.SYSTEM_ADMIN_KEY || k.startsWith("pa_")) continue
           root.optJSONObject(k)?.let {
             val u = parseUser(k, it)
-            list.add(if (u.depotId.isBlank()) u.copy(depotId = depot.id, depot = u.depot.ifBlank { depot.name }) else u)
+            list.add(
+              u.copy(
+                depotId = u.depotId.ifBlank { depot.id },
+                depot = u.depot.ifBlank { depot.name },
+                companyId = u.companyId.ifBlank { depot.companyId },
+              )
+            )
           }
         }
       }
       list.sortedBy { it.name.lowercase() }
     }
+  }
 
   suspend fun saveUserForDepot(
     depot: DepotConfig,
@@ -402,12 +595,13 @@ class BillRepository(
     newPassword: String,
     role: UserRole,
     photoUrl: String,
+    allDepots: List<DepotConfig> = emptyList(),
   ): Result<Unit> {
     if (photoUrl.isNotBlank() && !Formatters.isSafeHttpUrl(photoUrl)) {
       return Result.failure(IllegalArgumentException("Photo URL must start with http:// or https://"))
     }
-    if (role == UserRole.SYSTEMADMIN) {
-      return Result.failure(IllegalArgumentException("Cannot assign System Admin role to a depot user"))
+    if (role == UserRole.SYSTEMADMIN || role == UserRole.POWERADMIN) {
+      return Result.failure(IllegalArgumentException("Cannot assign System Admin or Power Admin role to a depot user"))
     }
     val key = existingKey?.takeIf { it.isNotBlank() }
       ?: Formatters.sanitizeKey(userId.trim()).ifBlank { Formatters.newId("u") }
@@ -415,6 +609,7 @@ class BillRepository(
       .put("userId", userId.trim())
       .put("name", name.trim())
       .put("phone", phone.trim())
+      .put("companyId", depot.companyId.ifBlank { FirebaseConfig.DEFAULT_COMPANY_ID })
       .put("depot", depot.name.trim())
       .put("depotId", depot.id)
       .put("username", username.trim().ifBlank { userId.trim() })
@@ -427,10 +622,12 @@ class BillRepository(
     if (existingKey.isNullOrBlank()) {
       obj.put("isActive", true)
     }
+    val scope = scopePrefixForDepot(depot, allDepots)
+    val userPath = if (scope.isBlank()) "Users/$key" else "$scope/Users/$key"
     val writeRes = if (existingKey.isNullOrBlank()) {
-      client.putObjectAtUrl(depot.databaseUrl, "Users/$key", obj)
+      client.putObjectAtUrl(depot.databaseUrl, userPath, obj)
     } else {
-      client.patchObjectAtUrl(depot.databaseUrl, "Users/$key", obj)
+      client.patchObjectAtUrl(depot.databaseUrl, userPath, obj)
     }
     if (writeRes.isSuccess) {
       // Keep Master UserDirectory index in sync so cross-depot login always routes to the right depot DB
@@ -485,8 +682,11 @@ class BillRepository(
       .put("depot", depot.trim().ifBlank { "Kushtia" })
       .put("username", username.trim())
       .put("photoUrl", photoUrl.trim())
-    val res = if (userKey == FirebaseConfig.SYSTEM_ADMIN_KEY) {
-      client.patchMasterObject("Users/$userKey", obj)
+    val isMasterUser = userKey == FirebaseConfig.SYSTEM_ADMIN_KEY || userKey.startsWith("pa_")
+    val res = if (isMasterUser) {
+      client.patchMasterObject("Users/$userKey", obj).also {
+        if (it.isSuccess && userKey.startsWith("pa_")) client.patchMasterObject("UserDirectory/$userKey", obj)
+      }
     } else {
       client.patchObject("Users/$userKey", obj).also {
         if (it.isSuccess) client.patchMasterObject("UserDirectory/$userKey", obj)
@@ -498,7 +698,8 @@ class BillRepository(
   suspend fun changePassword(userKey: String, currentPass: String, newPass: String): Result<Unit> {
     if (newPass.isEmpty()) return Result.failure(IllegalArgumentException("Enter a new password"))
     val isSys = userKey == FirebaseConfig.SYSTEM_ADMIN_KEY
-    val obj = (if (isSys) client.getMasterObject("Users/$userKey") else client.getObject("Users/$userKey"))
+    val isMasterUser = isSys || userKey.startsWith("pa_")
+    val obj = (if (isMasterUser) client.getMasterObject("Users/$userKey") else client.getObject("Users/$userKey"))
       .getOrElse { return Result.failure(it) }
     val stored = obj?.optString("passwordHash")?.ifBlank { obj.optString("password") }
       ?: if (isSys) FirebaseConfig.SYSTEM_ADMIN_PASSWORD_HASH else return Result.failure(NoSuchElementException("User not found"))
@@ -508,8 +709,10 @@ class BillRepository(
     val patch = JSONObject()
       .put("passwordHash", Formatters.hashPassword(newPass))
       .put("password", JSONObject.NULL)
-    return if (isSys) {
-      client.patchMasterObject("Users/$userKey", patch)
+    return if (isMasterUser) {
+      client.patchMasterObject("Users/$userKey", patch).also {
+        if (it.isSuccess && userKey.startsWith("pa_")) client.patchMasterObject("UserDirectory/$userKey", patch)
+      }
     } else {
       client.patchObject("Users/$userKey", patch).also {
         if (it.isSuccess) client.patchMasterObject("UserDirectory/$userKey", patch)
@@ -517,9 +720,11 @@ class BillRepository(
     }
   }
 
-  suspend fun toggleUserActiveForDepot(depot: DepotConfig, userKey: String, active: Boolean): Result<Unit> {
+  suspend fun toggleUserActiveForDepot(depot: DepotConfig, userKey: String, active: Boolean, allDepots: List<DepotConfig> = emptyList()): Result<Unit> {
     val patch = JSONObject().put("isActive", active)
-    val res = client.patchObjectAtUrl(depot.databaseUrl, "Users/$userKey", patch)
+    val scope = scopePrefixForDepot(depot, allDepots)
+    val path = if (scope.isBlank()) "Users/$userKey" else "$scope/Users/$userKey"
+    val res = client.patchObjectAtUrl(depot.databaseUrl, path, patch)
     if (res.isSuccess) {
       client.patchMasterObject("UserDirectory/$userKey", patch)
       if (depot.isDefault) client.patchMasterObject("Users/$userKey", patch)
@@ -527,11 +732,13 @@ class BillRepository(
     return res
   }
 
-  suspend fun deleteUserForDepot(depot: DepotConfig, userKey: String): Result<Unit> {
-    if (userKey == FirebaseConfig.SYSTEM_ADMIN_KEY) {
-      return Result.failure(IllegalArgumentException("System Admin account cannot be deleted"))
+  suspend fun deleteUserForDepot(depot: DepotConfig, userKey: String, allDepots: List<DepotConfig> = emptyList()): Result<Unit> {
+    if (userKey == FirebaseConfig.SYSTEM_ADMIN_KEY || userKey.startsWith("pa_")) {
+      return Result.failure(IllegalArgumentException("System Admin or Power Admin account cannot be deleted here"))
     }
-    val res = client.deleteAtUrl(depot.databaseUrl, "Users/$userKey")
+    val scope = scopePrefixForDepot(depot, allDepots)
+    val path = if (scope.isBlank()) "Users/$userKey" else "$scope/Users/$userKey"
+    val res = client.deleteAtUrl(depot.databaseUrl, path)
     if (res.isSuccess) {
       client.deleteMaster("UserDirectory/$userKey")
       if (depot.isDefault) client.deleteMaster("Users/$userKey")
@@ -1152,6 +1359,8 @@ class BillRepository(
     userId = o.optString("userId", ""),
     name = o.optString("name", ""),
     phone = o.optString("phone", ""),
+    companyId = o.optString("companyId", ""),
+    companyName = o.optString("companyName", ""),
     depot = o.optString("depot", FirebaseConfig.DEFAULT_DEPOT_NAME),
     depotId = o.optString("depotId", ""),
     username = o.optString("username", ""),

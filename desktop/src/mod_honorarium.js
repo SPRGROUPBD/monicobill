@@ -719,7 +719,7 @@
         return `<tr><td>${i + idx + 1}</td><td>${esc(d.doctorId)}</td><td class="text-left">${esc(d.name)}</td><td>${esc(mp.name || '-')}</td><td class="text-right">${money(s.tp1 || 0)}</td><td class="text-right">${money(s.tp2 || 0)}</td><td class="text-right"><strong>${money(amt)}</strong></td><td>${hold ? 'HOLD UP' : esc(alloc?.remarks || '')}</td></tr>`;
       }).join('');
       pagesHtml += `<div class="depot-print-paper" style="${i + 12 < docs.length ? 'page-break-after:always;' : ''}">
-        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Doctor Honorarium Sheet (${esc(monthLabel(ym))})</p></div>
+        ${typeof buildBillHeaderHtml === 'function' ? buildBillHeaderHtml(`Doctor Honorarium Sheet (${monthLabel(ym)})`) : `<div class="report-header"><h3>${esc(getActiveCompany().name)}</h3><p>${esc(depot.name)} Depot — Doctor Honorarium Sheet (${esc(monthLabel(ym))})</p></div>`}
         <table class="report-table"><thead><tr><th>SL</th><th>Doc ID</th><th>Doctor Name</th><th>MPO</th><th class="text-right">TP1</th><th class="text-right">TP2</th><th class="text-right">Honorarium</th><th>Status / Remarks</th></tr></thead><tbody>${rows}</tbody></table>
         <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">DIC</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">RSM</div></div></div>
       </div>`;
@@ -732,7 +732,7 @@
     const totAmt = pos.reduce((s, p) => s + Number(p.amount || 0), 0);
     const totCv = pos.reduce((s, p) => s + Number(p.commission || 0) + Number(p.vat || 0), 0);
     const html = `<div class="depot-print-paper">
-      <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Pay Order Report (${esc(monthLabel(ym))})</p></div>
+      ${typeof buildBillHeaderHtml === 'function' ? buildBillHeaderHtml(`Pay Order Report (${monthLabel(ym)})`) : `<div class="report-header"><h3>${esc(getActiveCompany().name)}</h3><p>${esc(depot.name)} Depot — Pay Order Report (${esc(monthLabel(ym))})</p></div>`}
       <table class="report-table">
         <thead><tr><th>SL</th><th>PO No</th><th>Date</th><th>Doctor</th><th>MPO</th><th class="text-right">Amount</th><th class="text-right">Comm+VAT</th><th class="text-right">Grand Total</th></tr></thead>
         <tbody>${pos.map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.payOrderNo || '-')}</td><td>${esc(p.poDate || '')}</td><td class="text-left">${esc(m.doctors[p.doctorId]?.name || '')}</td><td class="text-left">${esc(m.mpos[p.mpoId]?.name || '')}</td><td class="text-right">${money(p.amount)}</td><td class="text-right">${money(Number(p.commission || 0) + Number(p.vat || 0))}</td><td class="text-right"><strong>${money(Number(p.amount || 0) + Number(p.commission || 0) + Number(p.vat || 0))}</strong></td></tr>`).join('')}</tbody>

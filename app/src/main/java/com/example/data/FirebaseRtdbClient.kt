@@ -27,15 +27,28 @@ class FirebaseRtdbClient(
   var activeBaseUrl: String = masterBaseUrl
     private set
 
-  fun setActiveDatabaseUrl(rawUrl: String): Boolean {
+  @Volatile
+  var depotScopePrefix: String = ""
+    private set
+
+  fun setActiveDatabaseUrl(rawUrl: String, scopePrefix: String = ""): Boolean {
     val clean = FirebaseConfig.normalizeDatabaseUrl(rawUrl)
     if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) return false
     activeBaseUrl = clean
+    depotScopePrefix = scopePrefix.trim().trim('/')
     return true
+  }
+
+  fun scopedPath(path: String): String {
+    val cleanPath = path.trim('/')
+    val prefix = depotScopePrefix.trim('/')
+    if (prefix.isEmpty()) return cleanPath
+    return if (cleanPath.isEmpty()) prefix else "$prefix/$cleanPath"
   }
 
   fun resetToMaster() {
     activeBaseUrl = masterBaseUrl
+    depotScopePrefix = ""
   }
 
   val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -60,7 +73,7 @@ class FirebaseRtdbClient(
   }
 
   private fun buildNodeUrl(path: String): String =
-    buildNodeUrlFor(activeBaseUrl, path, useAuthToken = (activeBaseUrl == masterBaseUrl))
+    buildNodeUrlFor(activeBaseUrl, scopedPath(path), useAuthToken = (activeBaseUrl == masterBaseUrl))
 
   /** Sign in with Firebase Authentication (Email/Password REST API). */
   suspend fun signInWithEmailPassword(email: String, password: String): Result<FirebaseAuthSession> =
@@ -227,11 +240,20 @@ class FirebaseRtdbClient(
     }
   }
 
-  suspend fun getRawAtUrl(rootUrl: String, path: String): Result<String> = withContext(Dispatchers.IO) {
+  private fun applyScopeIfNeeded(cleanUrl: String, path: String, isMaster: Boolean): String {
+    val cleanPath = path.trim('/')
+    if (isMaster || depotScopePrefix.isEmpty()) return cleanPath
+    if (cleanUrl != activeBaseUrl) return cleanPath
+    if (cleanPath.startsWith("DepotsData/")) return cleanPath
+    return if (cleanPath.isEmpty()) depotScopePrefix else "$depotScopePrefix/$cleanPath"
+  }
+
+  suspend fun getRawAtUrl(rootUrl: String, path: String, isMaster: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
     runCatching {
       val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
       if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
-      val req = Request.Builder().url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl))).get().build()
+      val finalPath = applyScopeIfNeeded(clean, path, isMaster)
+      val req = Request.Builder().url(buildNodeUrlFor(clean, finalPath, useAuthToken = (clean == masterBaseUrl))).get().build()
       httpClient.newCall(req).execute().use { resp ->
         val text = resp.body?.string().orEmpty()
         if (!resp.isSuccessful) throw IOException("Database read failed (${resp.code})")
@@ -240,11 +262,12 @@ class FirebaseRtdbClient(
     }
   }
 
-  suspend fun getObjectAtUrl(rootUrl: String, path: String): Result<JSONObject?> = withContext(Dispatchers.IO) {
+  suspend fun getObjectAtUrl(rootUrl: String, path: String, isMaster: Boolean = false): Result<JSONObject?> = withContext(Dispatchers.IO) {
     runCatching {
       val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
       if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
-      val req = Request.Builder().url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl))).get().build()
+      val finalPath = applyScopeIfNeeded(clean, path, isMaster)
+      val req = Request.Builder().url(buildNodeUrlFor(clean, finalPath, useAuthToken = (clean == masterBaseUrl))).get().build()
       httpClient.newCall(req).execute().use { resp ->
         val text = resp.body?.string().orEmpty()
         if (!resp.isSuccessful) throw IOException("Database read failed (${resp.code})")
@@ -253,12 +276,13 @@ class FirebaseRtdbClient(
     }
   }
 
-  suspend fun putJsonAtUrl(rootUrl: String, path: String, json: String): Result<Unit> = withContext(Dispatchers.IO) {
+  suspend fun putJsonAtUrl(rootUrl: String, path: String, json: String, isMaster: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
       val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
       if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
+      val finalPath = applyScopeIfNeeded(clean, path, isMaster)
       val req = Request.Builder()
-        .url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl)))
+        .url(buildNodeUrlFor(clean, finalPath, useAuthToken = (clean == masterBaseUrl)))
         .put(json.toRequestBody(jsonMedia))
         .build()
       httpClient.newCall(req).execute().use { resp ->
@@ -267,15 +291,16 @@ class FirebaseRtdbClient(
     }
   }
 
-  suspend fun putObjectAtUrl(rootUrl: String, path: String, obj: JSONObject): Result<Unit> =
-    putJsonAtUrl(rootUrl, path, obj.toString())
+  suspend fun putObjectAtUrl(rootUrl: String, path: String, obj: JSONObject, isMaster: Boolean = false): Result<Unit> =
+    putJsonAtUrl(rootUrl, path, obj.toString(), isMaster)
 
-  suspend fun patchObjectAtUrl(rootUrl: String, path: String, obj: JSONObject): Result<Unit> = withContext(Dispatchers.IO) {
+  suspend fun patchObjectAtUrl(rootUrl: String, path: String, obj: JSONObject, isMaster: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
       val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
       if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
+      val finalPath = applyScopeIfNeeded(clean, path, isMaster)
       val req = Request.Builder()
-        .url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl)))
+        .url(buildNodeUrlFor(clean, finalPath, useAuthToken = (clean == masterBaseUrl)))
         .patch(obj.toString().toRequestBody(jsonMedia))
         .build()
       httpClient.newCall(req).execute().use { resp ->
@@ -284,12 +309,13 @@ class FirebaseRtdbClient(
     }
   }
 
-  suspend fun pushObjectAtUrl(rootUrl: String, path: String, obj: JSONObject): Result<String> = withContext(Dispatchers.IO) {
+  suspend fun pushObjectAtUrl(rootUrl: String, path: String, obj: JSONObject, isMaster: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
     runCatching {
       val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
       if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
+      val finalPath = applyScopeIfNeeded(clean, path, isMaster)
       val req = Request.Builder()
-        .url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl)))
+        .url(buildNodeUrlFor(clean, finalPath, useAuthToken = (clean == masterBaseUrl)))
         .post(obj.toString().toRequestBody(jsonMedia))
         .build()
       httpClient.newCall(req).execute().use { resp ->
@@ -300,12 +326,13 @@ class FirebaseRtdbClient(
     }
   }
 
-  suspend fun deleteAtUrl(rootUrl: String, path: String): Result<Unit> = withContext(Dispatchers.IO) {
+  suspend fun deleteAtUrl(rootUrl: String, path: String, isMaster: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
       val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
       if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
+      val finalPath = applyScopeIfNeeded(clean, path, isMaster)
       val req = Request.Builder()
-        .url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl)))
+        .url(buildNodeUrlFor(clean, finalPath, useAuthToken = (clean == masterBaseUrl)))
         .delete()
         .build()
       httpClient.newCall(req).execute().use { resp ->
@@ -314,10 +341,10 @@ class FirebaseRtdbClient(
     }
   }
 
-  suspend fun getMasterObject(path: String): Result<JSONObject?> = getObjectAtUrl(masterBaseUrl, path)
-  suspend fun putMasterObject(path: String, obj: JSONObject): Result<Unit> = putObjectAtUrl(masterBaseUrl, path, obj)
-  suspend fun patchMasterObject(path: String, obj: JSONObject): Result<Unit> = patchObjectAtUrl(masterBaseUrl, path, obj)
-  suspend fun deleteMaster(path: String): Result<Unit> = deleteAtUrl(masterBaseUrl, path)
+  suspend fun getMasterObject(path: String): Result<JSONObject?> = getObjectAtUrl(masterBaseUrl, path, isMaster = true)
+  suspend fun putMasterObject(path: String, obj: JSONObject): Result<Unit> = putObjectAtUrl(masterBaseUrl, path, obj, isMaster = true)
+  suspend fun patchMasterObject(path: String, obj: JSONObject): Result<Unit> = patchObjectAtUrl(masterBaseUrl, path, obj, isMaster = true)
+  suspend fun deleteMaster(path: String): Result<Unit> = deleteAtUrl(masterBaseUrl, path, isMaster = true)
 
   /** Lightweight connectivity ping against any RTDB root shallow key. */
   suspend fun pingUrl(rootUrl: String): Result<Boolean> = withContext(Dispatchers.IO) {
