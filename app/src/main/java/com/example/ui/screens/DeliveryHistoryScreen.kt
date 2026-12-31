@@ -96,8 +96,9 @@ fun DeliveryHistoryScreen(
     } else {
       when (user.role) {
         UserRole.USER -> b.daName == user.name && (b.status == "red" || b.status == "orange")
-        UserRole.ADMIN, UserRole.POWERADMIN, UserRole.SYSTEMADMIN -> (b.status == "red" || b.status == "orange") && (selectedDa == "All DAs" || b.daName == selectedDa)
+        UserRole.ADMIN -> b.status == "red" && (selectedDa == "All DAs" || b.daName == selectedDa)
         UserRole.SUPERADMIN -> b.status == "orange" && (selectedDa == "All DAs" || b.daName == selectedDa)
+        UserRole.POWERADMIN, UserRole.SYSTEMADMIN -> (b.status == "red" || b.status == "orange") && (selectedDa == "All DAs" || b.daName == selectedDa)
       }
     }
   }
@@ -185,7 +186,7 @@ fun DeliveryHistoryScreen(
   checkingBill?.let { bill ->
     DeductionModal(
       bill = bill,
-      isSuperAdmin = user.role == UserRole.SUPERADMIN || ((user.role == UserRole.ADMIN || user.role == UserRole.POWERADMIN || user.role == UserRole.SYSTEMADMIN) && bill.status == "orange"),
+      isSuperAdmin = user.role == UserRole.SUPERADMIN || ((user.role == UserRole.POWERADMIN || user.role == UserRole.SYSTEMADMIN) && bill.status == "orange"),
       onDismiss = { checkingBill = null },
       onSave = { exps, rem ->
         onSaveDeduction(bill, exps, rem)
@@ -285,22 +286,28 @@ private fun DeliveryBillCard(
           IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, contentDescription = "Delete bill", tint = CrimsonErr) }
         }
         if (role != UserRole.USER) {
-          val isFullAdmin = role == UserRole.ADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
-          val canApprove = role == UserRole.SUPERADMIN || isFullAdmin
-          val isRecheck = role == UserRole.SUPERADMIN || (isFullAdmin && bill.status == "orange")
-          if (approvedMode || isFullAdmin) {
+          val isDic = role == UserRole.ADMIN
+          val isElevatedAdmin = role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
+          val canApprove = role == UserRole.SUPERADMIN || isElevatedAdmin
+          val isRecheck = role == UserRole.SUPERADMIN || (isElevatedAdmin && bill.status == "orange")
+          val canEditOrDelete = if (approvedMode) {
+            isDic || isElevatedAdmin || role == UserRole.SUPERADMIN
+          } else {
+            (isDic && bill.status == "red") || isElevatedAdmin
+          }
+          if (canEditOrDelete) {
             IconButton(onClick = onEdit) { Icon(Icons.Rounded.Edit, contentDescription = "Edit bill", tint = AmberWarn) }
             IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, contentDescription = "Delete bill", tint = CrimsonErr) }
           }
           Spacer(Modifier.weight(1f))
-          if (!approvedMode) {
+          if (!approvedMode && ((isDic && bill.status == "red") || (role == UserRole.SUPERADMIN && bill.status == "orange") || isElevatedAdmin)) {
             OutlinedButton(onClick = onCheck) {
               Icon(Icons.Rounded.FactCheck, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(4.dp))
               Text(if (isRecheck) "Recheck" else "Check")
             }
           }
-          if (!approvedMode && canApprove && (bill.status == "orange" || isFullAdmin)) {
+          if (!approvedMode && canApprove && bill.status == "orange") {
             Button(
               onClick = onApprove,
               colors = ButtonDefaults.buttonColors(containerColor = EmeraldOk),

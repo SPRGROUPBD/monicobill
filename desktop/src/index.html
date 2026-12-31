@@ -3223,17 +3223,21 @@
       const allDAs = Array.from(new Set(state.bills.map(b => b.daName).filter(Boolean))).sort();
       const filterKey = approvedOnly ? 'approvedFilterDa' : 'historyFilterDa';
       const selectedDa = state[filterKey] || '';
-      const isFullAdmin = canManageDepotOps(state.currentUser);
-      const isSuperOrAdmin = role === 'superadmin' || isFullAdmin;
+      const isDic = role === 'admin';
+      const isElevated = isSystemAdmin(state.currentUser) || isPowerAdmin(state.currentUser);
+      const isRsm = role === 'superadmin';
+      const showPayableCols = approvedOnly || isRsm || isElevated;
       let list = state.bills.filter(b => inMonth(getBillDateStr(b), state.globalMonth));
       if (approvedOnly) {
         list = getFilteredApprovedBills();
       } else if (role === 'user') {
         list = list.filter(b => (b.daKey === state.currentUser.key || b.daName === state.currentUser.name) && b.status !== 'green' && b.status !== 'draft');
-      } else if (isFullAdmin) {
-        list = list.filter(b => (b.status === 'red' || b.status === 'orange') && (!selectedDa || b.daName === selectedDa));
-      } else {
+      } else if (isDic) {
+        list = list.filter(b => b.status === 'red' && (!selectedDa || b.daName === selectedDa));
+      } else if (isRsm) {
         list = list.filter(b => b.status === 'orange' && (!selectedDa || b.daName === selectedDa));
+      } else {
+        list = list.filter(b => (b.status === 'red' || b.status === 'orange') && (!selectedDa || b.daName === selectedDa));
       }
 
       let hIou = 0, hSales = 0, hOrig = 0, hPay = 0;
@@ -3272,10 +3276,12 @@
         let acts = `<button class="btn btn-primary btn-sm" onclick="printDelivery('${esc(b.id)}')">Print</button>`;
         if (approvedOnly) {
           acts += ` <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button> <button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>`;
-        } else if (isFullAdmin) {
-          acts += ` <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button> <button class="btn btn-warn btn-sm" onclick="openCutModal('${esc(b.id)}')">${b.status === 'orange' ? 'Inspect / Cut' : 'Check / Cut'}</button> <button class="btn btn-success btn-sm" onclick="approveBill('${esc(b.id)}')">Approve</button> <button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>`;
-        } else {
+        } else if (isDic) {
+          acts += ` <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button> <button class="btn btn-warn btn-sm" onclick="openCutModal('${esc(b.id)}')">Check / Cut</button> <button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>`;
+        } else if (isRsm) {
           acts += ` <button class="btn btn-warn btn-sm" onclick="openCutModal('${esc(b.id)}')">Inspect / Cut</button> <button class="btn btn-success btn-sm" onclick="approveBill('${esc(b.id)}')">Approve</button>`;
+        } else {
+          acts += ` <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button> <button class="btn btn-warn btn-sm" onclick="openCutModal('${esc(b.id)}')">${b.status === 'orange' ? 'Inspect / Cut' : 'Check / Cut'}</button>${b.status === 'orange' ? ` <button class="btn btn-success btn-sm" onclick="approveBill('${esc(b.id)}')">Approve</button>` : ''} <button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>`;
         }
         return `<tr>
           <td>${esc(fmtDateDMY(getBillDateStr(b)))}</td>
@@ -3285,17 +3291,17 @@
           <td class="r mono">${sales.toFixed(2)}</td>
           <td class="r mono">${origAmt.toFixed(2)}</td>
           <td class="r mono">${userPct}%</td>
-          ${approvedOnly || isSuperOrAdmin ? `<td class="r mono">${payDisplay}</td><td class="r mono">${payPct}%</td>` : ''}
+          ${showPayableCols ? `<td class="r mono">${payDisplay}</td><td class="r mono">${payPct}%</td>` : ''}
           <td>${stBadge}</td>
           <td class="no-print"><div class="row-actions">${acts}</div></td>
         </tr>`;
       }).join('');
 
-      const colCount = role === 'user' ? 6 : (approvedOnly || isSuperOrAdmin ? 11 : 9);
+      const colCount = role === 'user' ? 6 : (showPayableCols ? 11 : 9);
       const footHtml = list.length ? (
         role === 'user'
           ? `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hOrig.toFixed(2)}</td><td colspan="2"></td></tr>`
-          : (approvedOnly || isSuperOrAdmin
+          : (showPayableCols
             ? `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hIou.toFixed(2)}</td><td class="r mono">${hSales.toFixed(2)}</td><td class="r mono">${hOrig.toFixed(2)}</td><td></td><td class="r mono">${hPay.toFixed(2)}</td><td colspan="3"></td></tr>`
             : `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hIou.toFixed(2)}</td><td class="r mono">${hSales.toFixed(2)}</td><td class="r mono">${hOrig.toFixed(2)}</td><td colspan="3"></td></tr>`)
       ) : '';
@@ -3319,7 +3325,7 @@
       <div class="card">
         <div class="toolbar">
           <div>
-            <h3 style="margin:0;">${approvedOnly ? 'Approved Bills History' : (isFullAdmin ? 'Pending & Checked Bills (Check / Approve)' : 'Checked Bills (Approval Queue)')} (${list.length})</h3>
+            <h3 style="margin:0;">${approvedOnly ? 'Approved Bills History' : (role === 'user' ? 'My Delivery Bills' : (isDic ? 'Pending Bills (DIC Check)' : (isRsm ? 'Checked Bills (RSM Approval Queue)' : 'Pending & Checked Bills (Check / Approve)')))} (${list.length})</h3>
             ${approvedOnly ? '<small style="color:#059669;">Edit = IOU stays used, deduction editable • Delete = IOU becomes active</small>' : ''}
           </div>
           ${approvedOnly && list.length ? `<div style="display:flex;gap:6px;align-items:center;">
@@ -3332,7 +3338,7 @@
             <th>Date</th><th>DA</th><th>Route</th>
             ${role === 'user'
               ? '<th class="r">Amount</th><th>Status</th><th class="no-print">Action</th>'
-              : `<th class="r">IOU</th><th class="r">TP Sales</th><th class="r">User Bill</th><th class="r">User %</th>${approvedOnly || isSuperOrAdmin ? '<th class="r">Payable</th><th class="r">Payable %</th>' : ''}<th>Status</th><th class="no-print">Action</th>`}
+              : `<th class="r">IOU</th><th class="r">TP Sales</th><th class="r">User Bill</th><th class="r">User %</th>${showPayableCols ? '<th class="r">Payable</th><th class="r">Payable %</th>' : ''}<th>Status</th><th class="no-print">Action</th>`}
           </tr></thead>
           <tbody>${rowsHtml || `<tr><td colspan="${colCount}" class="c" style="color:#64748B;">No records found for ${esc(monthLabel(state.globalMonth))}.</td></tr>`}</tbody>
           ${footHtml ? `<tfoot style="background:#D1FAE5;font-weight:700;">${footHtml}</tfoot>` : ''}
@@ -3405,15 +3411,20 @@
         return { date: e.date, from: e.from, to: e.to, mode: e.mode, amount: amt, da, deduction: ded };
       });
       const remarks = document.getElementById('cutRemarks')?.value || '';
+      const role = state.currentUser.role;
+      if (role === 'user') { toast('Delivery Assistants cannot check bills', true); return; }
+      if (role === 'admin' && b.status !== 'red') { toast('DIC can only check pending (red) bills', true); return; }
+      if (role === 'superadmin' && b.status !== 'orange') { toast('RSM can only recheck bills checked by DIC', true); return; }
+      const isRecheck = role === 'superadmin' || ((isSystemAdmin() || isPowerAdmin()) && b.status === 'orange');
       const patch = { expenses: newExps, originalAmount: origAmt, deduction: totalDed, totalAmount: totalNet, status: 'orange', remarks };
-      if (state.currentUser.role === 'superadmin' || (canManageDepotOps() && b.status === 'orange')) patch.recheckedBy = state.currentUser.name;
+      if (isRecheck) patch.recheckedBy = state.currentUser.name;
       else patch.checkedBy = state.currentUser.name;
       try {
         await rtdbUpdate(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`, patch);
         Object.assign(b, patch);
         closeModal();
         render();
-        toast('Checked & saved');
+        toast(isRecheck ? 'Rechecked & saved' : 'Checked & saved');
       } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
     }
 
@@ -3428,6 +3439,9 @@
     }
     async function markChecked(id) {
       const b = state.bills.find(x => x.id === id); if (!b) return;
+      const role = state.currentUser.role;
+      if (role !== 'admin' && !isSystemAdmin() && !isPowerAdmin()) { toast('Only DIC can mark pending bills as Checked', true); return; }
+      if (b.status !== 'red') { toast('Only pending (red) bills can be marked Checked', true); return; }
       try {
         await rtdbUpdate(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`, { status: 'orange', checkedBy: state.currentUser.name });
         b.status = 'orange'; b.checkedBy = state.currentUser.name;
@@ -3436,7 +3450,15 @@
       } catch (e) { toast('Update failed: ' + cleanErr(e), true); }
     }
     async function approveBill(id) {
-      const b = state.bills.find(x => x.id === id); if (!b || !confirm('Approve this bill?')) return;
+      const role = state.currentUser.role;
+      if (role !== 'superadmin' && !isSystemAdmin() && !isPowerAdmin()) {
+        toast('DIC cannot approve bills. Only RSM can approve checked bills.', true); return;
+      }
+      const b = state.bills.find(x => x.id === id); if (!b) return;
+      if (b.status !== 'orange') {
+        toast('Only checked bills can be approved.', true); return;
+      }
+      if (!confirm('Approve this bill?')) return;
       try {
         await rtdbUpdate(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`, { status: 'green', approvedBy: state.currentUser.name, recheckedBy: state.currentUser.name });
         b.status = 'green'; b.approvedBy = state.currentUser.name; b.recheckedBy = state.currentUser.name;
@@ -7703,7 +7725,7 @@
     // MODULE 3: DEPOT BILL / DEPOTSYS (depot_*)
     // =========================================================================
     function isDepotDic() { return canManageDepotOps(); }
-    function isDepotRsm() { return state.currentUser?.role === 'superadmin' || canManageDepotOps(); }
+    function isDepotRsm() { return state.currentUser?.role === 'superadmin' || isSystemAdmin() || isPowerAdmin(); }
     function depotCatMeta(name) { return state.depotCategories.find(c => c.name === name) || { name, color: '#94a3b8' }; }
     function depotCatAbbr(name) {
       const words = String(name || '').replace(/&/g, '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
@@ -7877,7 +7899,7 @@
       } catch (e) { toast('Delete failed: ' + cleanErr(e), true); }
     }
     async function toggleDepotBillCheck(id, check) {
-      if (!isDepotRsm()) { toast('Only RSM, DIC, or System Admin can re-check bills', true); return; }
+      if (!isDepotRsm()) { toast('Only RSM, Power Admin, or System Admin can re-check depot bills', true); return; }
       const u = state.currentUser;
       const patch = check
         ? { checked: true, checkedBy: u.key, checkedByName: u.name, checkedAt: new Date().toISOString() }

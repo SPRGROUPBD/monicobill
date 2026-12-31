@@ -1210,6 +1210,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveDeduction(bill: DeliveryBill, updatedExpenses: List<ExpenseItem>, remarks: String) {
     val user = _uiState.value.currentUser ?: return
+    when (user.role) {
+      UserRole.USER -> {
+        notifyErr(SecurityException("Delivery Assistants cannot check bills"))
+        return
+      }
+      UserRole.ADMIN -> if (bill.status != "red") {
+        notifyErr(SecurityException("DIC can only check pending (red) bills"))
+        return
+      }
+      UserRole.SUPERADMIN -> if (bill.status != "orange") {
+        notifyErr(SecurityException("RSM can only recheck bills already checked by DIC"))
+        return
+      }
+      UserRole.POWERADMIN, UserRole.SYSTEMADMIN -> if (bill.status != "red" && bill.status != "orange") {
+        notifyErr(SecurityException("Only pending or checked bills can be updated here"))
+        return
+      }
+    }
+    val isRecheck = user.role == UserRole.SUPERADMIN || ((user.role == UserRole.POWERADMIN || user.role == UserRole.SYSTEMADMIN) && bill.status == "orange")
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true) }
       val res = repo.saveDeduction(
@@ -1217,10 +1236,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updatedExpenses,
         remarks,
         user.name,
-        user.role == UserRole.SUPERADMIN || (canManageDepotOps(user.role) && bill.status == "orange"),
+        isRecheck,
       )
       if (res.isSuccess) {
-        notifyOk("Checking & deduction saved")
+        notifyOk(if (isRecheck) "Recheck & deduction saved" else "Checking & deduction saved")
         refreshAll()
       } else notifyErr(res.exceptionOrNull())
     }
@@ -1228,6 +1247,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun approveBill(bill: DeliveryBill) {
     val user = _uiState.value.currentUser ?: return
+    if (user.role != UserRole.SUPERADMIN && user.role != UserRole.POWERADMIN && user.role != UserRole.SYSTEMADMIN) {
+      notifyErr(SecurityException("DIC cannot approve bills. Only RSM can approve checked bills."))
+      return
+    }
+    if (bill.status != "orange") {
+      notifyErr(SecurityException("Only checked bills can be approved."))
+      return
+    }
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true) }
       val res = repo.approveBill(bill, user.name)
@@ -1556,8 +1583,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun toggleDepotBillCheck(b: DepotBillItem) {
     val cur = _uiState.value.currentUser ?: return
-    if (cur.role != UserRole.SUPERADMIN && !canManageDepotOps(cur.role)) {
-      notifyErr(SecurityException("Only RSM, DIC, Power Admin, or System Admin can re-check bills"))
+    if (cur.role != UserRole.SUPERADMIN && cur.role != UserRole.POWERADMIN && cur.role != UserRole.SYSTEMADMIN) {
+      notifyErr(SecurityException("Only RSM, Power Admin, or System Admin can re-check depot bills"))
       return
     }
     viewModelScope.launch {

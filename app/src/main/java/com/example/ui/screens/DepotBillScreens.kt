@@ -131,7 +131,7 @@ fun DepotBillsScreen(
 ) {
   val role = state.currentUser?.role
   val isDic = role == UserRole.ADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
-  val isRsm = role == UserRole.SUPERADMIN || role == UserRole.ADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
+  val isRsm = role == UserRole.SUPERADMIN || role == UserRole.POWERADMIN || role == UserRole.SYSTEMADMIN
 
   var editingId by remember { mutableStateOf("") }
   var month by remember { mutableStateOf(Formatters.currentMonthIso()) }
