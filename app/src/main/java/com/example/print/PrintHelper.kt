@@ -14,14 +14,27 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import com.example.model.AttConfig
+import com.example.model.AttDayRecord
+import com.example.model.AttHoliday
+import com.example.model.AttStaffUser
 import com.example.model.CleaningBill
+import com.example.model.DccForm
 import com.example.model.DeliveryBill
 import com.example.model.DinnerBill
+import com.example.model.DmgChallan
+import com.example.model.HonDoctor
+import com.example.model.HonMpo
+import com.example.model.HonPayOrder
+import com.example.model.HonSalesAlloc
+import com.example.model.HonSalesEntry
+import com.example.model.HonSettings
 import com.example.model.HsabBill
 import com.example.model.IouItem
 import com.example.model.LunchBill
 import com.example.model.TopSheetReport
 import com.example.util.Formatters
+import com.example.util.ModuleMath
 import java.io.FileOutputStream
 import java.io.IOException
 
@@ -626,5 +639,381 @@ object PrintHelper {
       signatures = listOf("Prepared By", "Checked By", "Approved By", "Payment By"),
     )
     printPages(context, "HSAB_${b.billNo}", listOf(spec))
+  }
+
+  // ---- UPGRADED MODULES PRINT HELPERS ----
+
+  fun printAtt3RowReport(
+    context: Context,
+    depotName: String,
+    ym: String,
+    staff: List<AttStaffUser>,
+    config: AttConfig,
+    holidays: List<AttHoliday>,
+    attByDate: Map<String, Map<String, AttDayRecord>>,
+  ) {
+    if (staff.isEmpty()) return
+    val days = ModuleMath.daysInMonth(ym)
+    val today = Formatters.todayIso()
+    val cols = mutableListOf(Col("Employee / ID", 2.8f))
+    for (d in 1..days) cols.add(Col(d.toString(), 0.45f, Paint.Align.CENTER))
+    cols.add(Col("P", 0.55f, Paint.Align.CENTER))
+    cols.add(Col("A", 0.55f, Paint.Align.CENTER))
+    cols.add(Col("LET", 0.6f, Paint.Align.CENTER))
+
+    val rows = mutableListOf<List<String>>()
+    staff.filter { it.active }.forEach { u ->
+      val st = ModuleMath.computeStaffMonthStats(u, ym, today, config, holidays, attByDate)
+      val inRow = mutableListOf("${u.name} (IN)")
+      val outRow = mutableListOf("${u.id} (OUT)")
+      val attRow = mutableListOf("ATT STATUS")
+      st.cells.forEach { c ->
+        inRow.add(c.inTime.take(5).ifBlank { "-" })
+        outRow.add(c.outTime.take(5).ifBlank { "-" })
+        attRow.add(if (c.isLate && (c.status == "P" || c.status == "T")) "${c.status}*" else c.status.ifBlank { "-" })
+      }
+      inRow.add(""); inRow.add(""); inRow.add("")
+      outRow.add(""); outRow.add(""); outRow.add("")
+      attRow.add(st.present.toString()); attRow.add(st.absent.toString()); attRow.add(st.lateCount.toString())
+      rows.add(inRow); rows.add(outRow); rows.add(attRow)
+    }
+
+    val pages = rows.chunked(24).mapIndexed { idx, chunk ->
+      PageSpec(
+        title = "MONICO PHARMA LTD",
+        subtitle = "Monthly Attendance 3-Row Register (IN / OUT / ATT)",
+        depotLine = "$depotName Depot — Page ${idx + 1}",
+        metaRows = listOf(listOf("Month: $ym", "Start: ${config.startTime} / Late: ${config.lateTime}", "Active Staff: ${staff.count { it.active }}")),
+        columns = cols,
+        rows = chunk,
+        footerRow = null,
+        summaryLines = listOf("* indicates Late arrival (> ${config.lateTime}). H = Holiday/Friday, T = Tour, L = Leave, P = Present, A = Absent."),
+        signatures = listOf("Prepared By", "Checked By DIC", "RSM / Sr.RSM", "Approved By HR"),
+      )
+    }
+    printPages(context, "Attendance_3Row_$ym", pages, landscape = true)
+  }
+
+  fun printAttSalarySheet(
+    context: Context,
+    depotName: String,
+    ym: String,
+    staff: List<AttStaffUser>,
+    config: AttConfig,
+    holidays: List<AttHoliday>,
+    attByDate: Map<String, Map<String, AttDayRecord>>,
+  ) {
+    if (staff.isEmpty()) return
+    val today = Formatters.todayIso()
+    var sumBasic = 0.0; var sumAbs = 0.0; var sumLet = 0.0; var sumNet = 0.0
+    val rows = staff.filter { it.active }.mapIndexed { i, u ->
+      val st = ModuleMath.computeStaffMonthStats(u, ym, today, config, holidays, attByDate)
+      sumBasic += st.basicSalary; sumAbs += st.absentDeduction; sumLet += st.letDeductAmount; sumNet += st.netSalary
+      listOf(
+        (i + 1).toString(),
+        u.id,
+        u.name,
+        u.designation,
+        Formatters.fmtWhole(st.basicSalary),
+        st.present.toString(),
+        st.tour.toString(),
+        st.leave.toString(),
+        st.holiday.toString(),
+        st.absent.toString(),
+        st.lateCount.toString(),
+        st.letDeductDays.toString(),
+        Formatters.fmtWhole(st.absentDeduction + st.letDeductAmount),
+        Formatters.fmtWhole(st.netSalary),
+      )
+    }
+    val spec = PageSpec(
+      title = "MONICO PHARMA LTD",
+      subtitle = "Monthly Attendance & Payroll Deduction Statement",
+      depotLine = "$depotName Depot",
+      metaRows = listOf(listOf("Salary Month: $ym", "Formula: 3 Late = 1 Day Deduct, Abs = Basic/Days × A", "Staff: ${rows.size}")),
+      columns = listOf(
+        Col("SL", 0.45f, Paint.Align.CENTER),
+        Col("ID", 0.9f),
+        Col("Employee Name", 1.8f),
+        Col("Designation", 1.3f),
+        Col("Basic (৳)", 1.0f, Paint.Align.RIGHT),
+        Col("P", 0.45f, Paint.Align.CENTER),
+        Col("T", 0.45f, Paint.Align.CENTER),
+        Col("L", 0.45f, Paint.Align.CENTER),
+        Col("H", 0.45f, Paint.Align.CENTER),
+        Col("A", 0.45f, Paint.Align.CENTER),
+        Col("LET", 0.5f, Paint.Align.CENTER),
+        Col("L/3", 0.5f, Paint.Align.CENTER),
+        Col("Deduct (৳)", 1.0f, Paint.Align.RIGHT),
+        Col("Net Salary (৳)", 1.1f, Paint.Align.RIGHT),
+      ),
+      rows = rows,
+      footerRow = listOf("", "", "GRAND TOTAL", "", Formatters.fmtWhole(sumBasic), "", "", "", "", "", "", "", Formatters.fmtWhole(sumAbs + sumLet), Formatters.fmtWhole(sumNet)),
+      summaryLines = listOf("Net Payable In Words: ${Formatters.takaInWords(sumNet)}"),
+      signatures = listOf("Prepared By", "Checked By DIC", "RSM / Sr.RSM", "Approved By Accounts"),
+    )
+    printPages(context, "Salary_Sheet_$ym", listOf(spec), landscape = true)
+  }
+
+  fun printDmgChallan(context: Context, depotName: String, challan: DmgChallan) {
+    val isDmg = challan.type == "damage"
+    val totalQty = challan.entries.sumOf { it.qty }
+    val totalVal = challan.entries.sumOf { it.qty * it.mrp }
+    val rows = challan.entries.mapIndexed { i, e ->
+      listOf(
+        (i + 1).toString(),
+        e.product,
+        e.packSize,
+        e.batch,
+        e.mfgDate,
+        e.expDate,
+        e.qty.toString(),
+        Formatters.fmtMoney(e.mrp),
+        Formatters.fmtMoney(e.qty * e.mrp),
+        e.reason,
+      )
+    }
+    val spec = PageSpec(
+      title = "MONICO PHARMA LTD",
+      subtitle = if (isDmg) "DAMAGE STOCK RECEIPT / CHALLAN" else "REPACKING / CARTON CHANGE CHALLAN",
+      depotLine = "$depotName Depot",
+      metaRows = listOf(
+        listOf("Challan Ref: ${challan.ref}", "Date: ${challan.date}", "Type: ${if (isDmg) "Damage" else "Repacking"}"),
+      ),
+      columns = listOf(
+        Col("SL", 0.45f, Paint.Align.CENTER),
+        Col("Product Name", 2.0f),
+        Col("Pack", 0.8f),
+        Col("Batch", 0.9f),
+        Col("Mfg", 0.8f),
+        Col("Exp", 0.8f),
+        Col("Qty", 0.6f, Paint.Align.RIGHT),
+        Col("MRP", 0.8f, Paint.Align.RIGHT),
+        Col("Value (৳)", 1.0f, Paint.Align.RIGHT),
+        Col("Reason", 1.5f),
+      ),
+      rows = rows,
+      footerRow = listOf("", "", "", "", "", "TOTAL", totalQty.toString(), "", Formatters.fmtMoney(totalVal), ""),
+      summaryLines = listOf("Total Value In Words: ${Formatters.takaInWords(totalVal)}"),
+      signatures = listOf("Prepared By", "Checked By DIC", "Verified By Sr. RSM"),
+    )
+    printPages(context, "Challan_${challan.ref.replace("/", "_")}", listOf(spec))
+  }
+
+  fun printDccForm(context: Context, f: DccForm) {
+    val sigLine = listOf(
+      "MPO: ${f.mpoName}${if (f.signatures.mpo.isNotBlank()) " [Signed]" else ""}",
+      "AM: ${f.amName}${if (f.signatures.am.isNotBlank()) " [Signed]" else ""}",
+      "RSM: ${f.rsmName}${if (f.signatures.rsm.isNotBlank()) " [Signed]" else ""}",
+      "DIC: ${f.dicName}${if (f.signatures.dic.isNotBlank()) " [Signed]" else ""}",
+    )
+    val rows = listOf(
+      listOf("Form No / Form ID", "${f.formNumber}  /  ${f.formId}"),
+      listOf("Status", f.status),
+      listOf("Depot / Region / Territory", "${f.depotName}  •  ${f.region}  •  ${f.territory}"),
+      listOf("Chemist Code & Pharmacy", "${f.chemistCode} — ${f.pharmacyName}"),
+      listOf("Pharmacy Address", f.pharmacyAddress),
+      listOf("DCC Owner & Mobile", "${f.dccName} (${f.dccMobile})"),
+      listOf("Agreement Period", "${f.startDate} to ${f.endDate}"),
+      listOf("Sales Commitment", "৳${Formatters.fmtMoney(f.salesAmount)}"),
+      listOf("Discount % Requested", "${f.discountPercent}%"),
+      listOf("Applicant ID / MPO", "${f.applicantId} — ${f.mpoName}"),
+      listOf("Remarks", f.remarks.ifBlank { "-" }),
+    )
+    val spec = PageSpec(
+      title = "MONICO PHARMA LTD",
+      subtitle = "DIRECT CHEMIST CONTRACT (DCC) APPLICATION",
+      depotLine = "${f.depotName} Depot",
+      metaRows = listOf(
+        listOf("Form No: ${f.formNumber}", "Date: ${f.dateBangla}", "DIC Date: ${f.dicDate}"),
+      ),
+      columns = listOf(Col("Particular", 2.0f), Col("Details", 4.2f)),
+      rows = rows,
+      footerRow = null,
+      summaryLines = listOf("Chemist Confirmation: ${f.chemistSignText.ifBlank { f.dccName }}"),
+      signatures = sigLine,
+    )
+    printPages(context, "DCC_${f.formNumber}", listOf(spec))
+  }
+
+  fun printHonSheet(
+    context: Context,
+    depotName: String,
+    ym: String,
+    doctors: List<HonDoctor>,
+    mpos: List<HonMpo>,
+    salesMap: Map<String, HonSalesEntry>,
+    allocByMpo: Map<String, Map<String, HonSalesAlloc>>,
+    holdups: Set<String>,
+  ) {
+    if (doctors.isEmpty()) return
+    val mpoById = mpos.associateBy { it.id }
+    val activeDocs = doctors.filter { it.active }
+    val rows = activeDocs.mapIndexed { i, doc ->
+      val mId = ModuleMath.doctorMpoForMonth(doc, ym)
+      val mpo = mpoById[mId]
+      val s = salesMap[mId]
+      val alloc = allocByMpo[mId]?.get(doc.id)
+      val payAmt = alloc?.amount ?: doc.amount
+      val isHold = holdups.contains(doc.id)
+      listOf(
+        (i + 1).toString(),
+        doc.doctorId,
+        doc.name,
+        doc.degree,
+        doc.territory,
+        mpo?.name ?: "-",
+        Formatters.fmtWhole(s?.tp2 ?: 0.0),
+        if (isHold) "HOLD" else Formatters.fmtWhole(payAmt),
+        doc.bankName,
+        doc.acNo,
+      )
+    }
+    val totalPay = activeDocs.sumOf { d ->
+      val mId = ModuleMath.doctorMpoForMonth(d, ym)
+      if (holdups.contains(d.id)) 0.0 else (allocByMpo[mId]?.get(d.id)?.amount ?: d.amount)
+    }
+    val pages = rows.chunked(12).mapIndexed { idx, chunk ->
+      PageSpec(
+        title = "MONICO PHARMA LTD",
+        subtitle = "Doctor Honorarium Distribution Sheet (Page ${idx + 1})",
+        depotLine = "$depotName Depot",
+        metaRows = listOf(listOf("Month: $ym", "Total Doctors: ${activeDocs.size}", "Hold: ${holdups.size}")),
+        columns = listOf(
+          Col("SL", 0.45f, Paint.Align.CENTER),
+          Col("Doc ID", 0.9f),
+          Col("Doctor Name", 1.8f),
+          Col("Degree", 1.0f),
+          Col("Territory", 1.2f),
+          Col("MPO", 1.3f),
+          Col("Sales TP2", 1.0f, Paint.Align.RIGHT),
+          Col("Honorarium", 1.0f, Paint.Align.RIGHT),
+          Col("Bank", 1.1f),
+          Col("A/C No", 1.2f),
+        ),
+        rows = chunk,
+        footerRow = if (idx == rows.chunked(12).lastIndex) listOf("", "", "GRAND TOTAL", "", "", "", "", Formatters.fmtWhole(totalPay), "", "") else null,
+        summaryLines = listOf("Payable Total: ৳${Formatters.fmtWhole(totalPay)} (${Formatters.takaInWords(totalPay)})"),
+        signatures = listOf("Prepared By DIC", "Checked By RSM", "Approved By PMD / Accounts"),
+      )
+    }
+    printPages(context, "Honorarium_Sheet_$ym", pages, landscape = true)
+  }
+
+  fun printHonPoReport(
+    context: Context,
+    depotName: String,
+    ym: String,
+    payOrders: List<HonPayOrder>,
+    doctors: List<HonDoctor>,
+    mpos: List<HonMpo>,
+  ) {
+    if (payOrders.isEmpty()) return
+    val docById = doctors.associateBy { it.id }
+    val mpoById = mpos.associateBy { it.id }
+    var sumAmt = 0.0; var sumComm = 0.0; var sumVat = 0.0
+    val rows = payOrders.mapIndexed { i, po ->
+      val d = docById[po.doctorId]
+      val m = mpoById[po.mpoId]
+      if (!po.isCancelled) { sumAmt += po.amount; sumComm += po.commission; sumVat += po.vat }
+      listOf(
+        (i + 1).toString(),
+        po.payOrderNo.ifBlank { "-" },
+        po.poDate,
+        d?.name ?: po.doctorId,
+        m?.name ?: po.mpoId,
+        po.poType,
+        Formatters.fmtMoney(po.amount),
+        Formatters.fmtMoney(po.commission),
+        Formatters.fmtMoney(po.vat),
+        if (po.isCancelled) "CANCELLED" else Formatters.fmtMoney(po.amount + po.commission + po.vat),
+      )
+    }
+    val pages = rows.chunked(8).mapIndexed { idx, chunk ->
+      PageSpec(
+        title = "MONICO PHARMA LTD",
+        subtitle = "Pay Order & Bank Commission Statement (Page ${idx + 1})",
+        depotLine = "$depotName Depot",
+        metaRows = listOf(listOf("Month: $ym", "Total POs: ${payOrders.size}", "Cancelled: ${payOrders.count { it.isCancelled }}")),
+        columns = listOf(
+          Col("SL", 0.45f, Paint.Align.CENTER),
+          Col("PO No", 1.1f),
+          Col("Date", 1.0f),
+          Col("Doctor", 1.7f),
+          Col("MPO", 1.3f),
+          Col("Type", 1.3f),
+          Col("PO Amt", 1.0f, Paint.Align.RIGHT),
+          Col("Comm.", 0.8f, Paint.Align.RIGHT),
+          Col("VAT 15%", 0.8f, Paint.Align.RIGHT),
+          Col("Grand", 1.1f, Paint.Align.RIGHT),
+        ),
+        rows = chunk,
+        footerRow = if (idx == rows.chunked(8).lastIndex) listOf("", "", "TOTAL (ACTIVE)", "", "", "", Formatters.fmtMoney(sumAmt), Formatters.fmtMoney(sumComm), Formatters.fmtMoney(sumVat), Formatters.fmtMoney(sumAmt + sumComm + sumVat)) else null,
+        summaryLines = listOf("Grand Total Incl. Commission & VAT: ${Formatters.takaInWords(sumAmt + sumComm + sumVat)}"),
+        signatures = listOf("Prepared By DIC", "Checked By RSM", "Approved By Accounts"),
+      )
+    }
+    printPages(context, "PayOrder_Report_$ym", pages, landscape = true)
+  }
+
+  fun printHonLabels(
+    context: Context,
+    depotName: String,
+    ym: String,
+    doctors: List<HonDoctor>,
+    mpos: List<HonMpo>,
+    holdups: Set<String>,
+  ) {
+    val active = doctors.filter { it.active && !holdups.contains(it.id) }
+    if (active.isEmpty()) return
+    val mpoById = mpos.associateBy { it.id }
+    val pm = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
+    val pagesData = active.chunked(10)
+
+    val adapter = object : PrintDocumentAdapter() {
+      override fun onLayout(oldAttributes: PrintAttributes?, newAttributes: PrintAttributes, cancellationSignal: CancellationSignal?, callback: LayoutResultCallback, extras: Bundle?) {
+        if (cancellationSignal?.isCanceled == true) { callback.onLayoutCancelled(); return }
+        val info = PrintDocumentInfo.Builder("Doctor_Labels_$ym.pdf").setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).setPageCount(pagesData.size).build()
+        callback.onLayoutFinished(info, true)
+      }
+
+      override fun onWrite(pageRanges: Array<out PageRange>, destination: ParcelFileDescriptor, cancellationSignal: CancellationSignal?, callback: WriteResultCallback) {
+        val pdf = PdfDocument()
+        try {
+          val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.DKGRAY; style = Paint.Style.STROKE; strokeWidth = 0.8f }
+          val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+          val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; textSize = 8.8f }
+          pagesData.forEachIndexed { idx, chunk ->
+            val page = pdf.startPage(PdfDocument.PageInfo.Builder(A4_PORTRAIT_W, A4_PORTRAIT_H, idx + 1).create())
+            val c = page.canvas
+            val colW = (A4_PORTRAIT_W - MARGIN * 2f - 12f) / 2f
+            val rowH = (A4_PORTRAIT_H - MARGIN * 2f - 36f) / 5f
+            c.drawText("MONICO PHARMA LTD — $depotName Depot ($ym) • Envelope Labels", MARGIN, MARGIN + 12f, boldPaint)
+            chunk.forEachIndexed { i, d ->
+              val col = i % 2
+              val row = i / 2
+              val x = MARGIN + col * (colW + 12f)
+              val y = MARGIN + 22f + row * rowH
+              c.drawRect(x, y, x + colW, y + rowH - 8f, boxPaint)
+              val mName = mpoById[ModuleMath.doctorMpoForMonth(d, ym)]?.name ?: "-"
+              var ty = y + 18f
+              c.drawText(fitText("${d.doctorId} — ${d.name}", colW - 14f, boldPaint), x + 8f, ty, boldPaint); ty += 14f
+              c.drawText(fitText("${d.degree} ${if (d.specialty.isNotBlank()) "(${d.specialty})" else ""}", colW - 14f, textPaint), x + 8f, ty, textPaint); ty += 13f
+              c.drawText(fitText("Chamber: ${d.chamber}", colW - 14f, textPaint), x + 8f, ty, textPaint); ty += 13f
+              c.drawText(fitText("Mobile: ${d.mobile} • Terr: ${d.territory}", colW - 14f, textPaint), x + 8f, ty, textPaint); ty += 13f
+              c.drawText(fitText("MPO: $mName • Bank: ${d.bankName}", colW - 14f, textPaint), x + 8f, ty, textPaint)
+            }
+            pdf.finishPage(page)
+          }
+          FileOutputStream(destination.fileDescriptor).use { pdf.writeTo(it) }
+          callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+        } catch (e: IOException) {
+          callback.onWriteFailed(e.message ?: "Failed to generate labels PDF")
+        } finally {
+          pdf.close()
+        }
+      }
+    }
+    pm.print("Doctor_Labels_$ym", adapter, PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build())
   }
 }

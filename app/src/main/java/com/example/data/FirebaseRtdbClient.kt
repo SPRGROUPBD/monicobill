@@ -227,6 +227,19 @@ class FirebaseRtdbClient(
     }
   }
 
+  suspend fun getRawAtUrl(rootUrl: String, path: String): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+      val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
+      if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
+      val req = Request.Builder().url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl))).get().build()
+      httpClient.newCall(req).execute().use { resp ->
+        val text = resp.body?.string().orEmpty()
+        if (!resp.isSuccessful) throw IOException("Database read failed (${resp.code})")
+        text.ifBlank { "null" }
+      }
+    }
+  }
+
   suspend fun getObjectAtUrl(rootUrl: String, path: String): Result<JSONObject?> = withContext(Dispatchers.IO) {
     runCatching {
       val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
@@ -240,19 +253,22 @@ class FirebaseRtdbClient(
     }
   }
 
-  suspend fun putObjectAtUrl(rootUrl: String, path: String, obj: JSONObject): Result<Unit> = withContext(Dispatchers.IO) {
+  suspend fun putJsonAtUrl(rootUrl: String, path: String, json: String): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
       val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
       if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
       val req = Request.Builder()
         .url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl)))
-        .put(obj.toString().toRequestBody(jsonMedia))
+        .put(json.toRequestBody(jsonMedia))
         .build()
       httpClient.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) throw IOException("Database write failed (${resp.code})")
       }
     }
   }
+
+  suspend fun putObjectAtUrl(rootUrl: String, path: String, obj: JSONObject): Result<Unit> =
+    putJsonAtUrl(rootUrl, path, obj.toString())
 
   suspend fun patchObjectAtUrl(rootUrl: String, path: String, obj: JSONObject): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
@@ -264,6 +280,22 @@ class FirebaseRtdbClient(
         .build()
       httpClient.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) throw IOException("Database update failed (${resp.code})")
+      }
+    }
+  }
+
+  suspend fun pushObjectAtUrl(rootUrl: String, path: String, obj: JSONObject): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+      val clean = FirebaseConfig.normalizeDatabaseUrl(rootUrl)
+      if (!FirebaseConfig.isValidFirebaseRtdbUrl(clean)) throw IllegalArgumentException("Invalid Firebase RTDB URL")
+      val req = Request.Builder()
+        .url(buildNodeUrlFor(clean, path, useAuthToken = (clean == masterBaseUrl)))
+        .post(obj.toString().toRequestBody(jsonMedia))
+        .build()
+      httpClient.newCall(req).execute().use { resp ->
+        val text = resp.body?.string().orEmpty()
+        if (!resp.isSuccessful) throw IOException("Database create failed (${resp.code})")
+        JSONObject(text).optString("name", "")
       }
     }
   }

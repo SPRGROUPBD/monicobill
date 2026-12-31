@@ -1,6 +1,10 @@
 package com.example.data
 
 import com.example.model.AppUser
+import com.example.model.AttConfig
+import com.example.model.AttDayRecord
+import com.example.model.AttHoliday
+import com.example.model.AttStaffUser
 import com.example.model.AttendanceRecord
 import com.example.model.BankDeposit
 import com.example.model.BankItem
@@ -10,7 +14,12 @@ import com.example.model.ConvIou
 import com.example.model.ConvLocation
 import com.example.model.ConvRow
 import com.example.model.DamageRepacking
+import com.example.model.DccApplicant
 import com.example.model.DccApplication
+import com.example.model.DccForm
+import com.example.model.DccMgmtPerson
+import com.example.model.DccSignatures
+import com.example.model.DccUserAccount
 import com.example.model.DeletePreviewRow
 import com.example.model.DeliveryBill
 import com.example.model.DepotBillItem
@@ -18,9 +27,22 @@ import com.example.model.DepotCategory
 import com.example.model.DepotConfig
 import com.example.model.DepotParticular
 import com.example.model.DinnerBill
+import com.example.model.DmgChallan
+import com.example.model.DmgEntry
+import com.example.model.DmgProduct
+import com.example.model.DmgReason
+import com.example.model.DmgSignatures
 import com.example.model.DoctorHonorarium
 import com.example.model.ExpenseItem
 import com.example.model.HolidayInfo
+import com.example.model.HonDoctor
+import com.example.model.HonMpo
+import com.example.model.HonMpoTransfer
+import com.example.model.HonPayOrder
+import com.example.model.HonSalesAlloc
+import com.example.model.HonSalesEntry
+import com.example.model.HonSettings
+import com.example.model.HonSlab
 import com.example.model.HsabBill
 import com.example.model.HsabRow
 import com.example.model.IouItem
@@ -32,6 +54,7 @@ import com.example.model.UserRole
 import com.example.util.Formatters
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 
 /**
  * Unified repository connecting both Delivery/IOU and Office Bills suites
@@ -66,10 +89,19 @@ class BillRepository(
 
   suspend fun saveDepot(depot: DepotConfig, isEditing: Boolean): Result<DepotConfig> {
     val cleanUrl = FirebaseConfig.normalizeDatabaseUrl(depot.databaseUrl)
+    val cleanAtt = FirebaseConfig.normalizeDatabaseUrl(depot.attendanceDbUrl)
+    val cleanDmg = FirebaseConfig.normalizeDatabaseUrl(depot.damageDbUrl)
+    val cleanDcc = FirebaseConfig.normalizeDatabaseUrl(depot.dccDbUrl)
+    val cleanHon = FirebaseConfig.normalizeDatabaseUrl(depot.honorariumDbUrl)
     if (depot.name.isBlank()) return Result.failure(IllegalArgumentException("Enter Depot Name"))
     if (depot.code.isBlank()) return Result.failure(IllegalArgumentException("Enter Depot Code"))
     if (!FirebaseConfig.isValidFirebaseRtdbUrl(cleanUrl)) {
       return Result.failure(IllegalArgumentException("Database URL must be https://*.firebasedatabase.app or https://*.firebaseio.com"))
+    }
+    listOf(cleanAtt, cleanDmg, cleanDcc, cleanHon).forEach { opt ->
+      if (opt.isNotBlank() && !FirebaseConfig.isValidFirebaseRtdbUrl(opt)) {
+        return Result.failure(IllegalArgumentException("Optional module DB URL must be https://*.firebasedatabase.app or https://*.firebaseio.com"))
+      }
     }
     val id = if (isEditing && depot.id.isNotBlank()) depot.id
     else Formatters.sanitizeKey(depot.name.trim().lowercase().replace(Regex("\\s+"), "_"))
@@ -89,6 +121,10 @@ class BillRepository(
       .put("messagingSenderId", depot.messagingSenderId.trim())
       .put("appId", depot.appId.trim())
       .put("measurementId", depot.measurementId.trim())
+      .put("attendanceDbUrl", cleanAtt)
+      .put("damageDbUrl", cleanDmg)
+      .put("dccDbUrl", cleanDcc)
+      .put("honorariumDbUrl", cleanHon)
       .put("isDefault", isDefault)
       .put("isActive", if (isDefault) true else depot.isActive)
       .put("createdAt", if (depot.createdAt > 0L) depot.createdAt else now)
@@ -111,8 +147,18 @@ class BillRepository(
 
   fun setActiveDatabase(depot: DepotConfig) {
     client.setActiveDatabaseUrl(depot.databaseUrl)
-    session.saveActiveDepot(depot.id, depot.databaseUrl)
+    session.saveActiveDepot(
+      depotId = depot.id,
+      databaseUrl = depot.databaseUrl,
+      attendanceDbUrl = depot.attendanceDbUrl,
+      damageDbUrl = depot.damageDbUrl,
+      dccDbUrl = depot.dccDbUrl,
+      honorariumDbUrl = depot.honorariumDbUrl,
+    )
   }
+
+  fun moduleDbUrl(module: String): String =
+    session.loadModuleDbUrl(module).ifBlank { client.activeBaseUrl }
 
   private fun parseDepot(key: String, o: JSONObject) = DepotConfig(
     id = o.optString("id", key).ifBlank { key },
@@ -127,6 +173,10 @@ class BillRepository(
     messagingSenderId = o.optString("messagingSenderId", ""),
     appId = o.optString("appId", ""),
     measurementId = o.optString("measurementId", ""),
+    attendanceDbUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("attendanceDbUrl", "")),
+    damageDbUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("damageDbUrl", "")),
+    dccDbUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("dccDbUrl", "")),
+    honorariumDbUrl = FirebaseConfig.normalizeDatabaseUrl(o.optString("honorariumDbUrl", "")),
     isDefault = o.optBoolean("isDefault", key == FirebaseConfig.DEFAULT_DEPOT_ID),
     isActive = o.optBoolean("isActive", true),
     createdAt = o.optLong("createdAt", 0L),
@@ -1992,4 +2042,1030 @@ class BillRepository(
     client.patchObject("doctorHonorariums/$id", JSONObject().put("status", "Paid").put("paidBy", paidBy))
 
   suspend fun deleteDoctorHonorarium(id: String): Result<Unit> = client.delete("doctorHonorariums/$id")
+
+  // ---- UPGRADED MODULE 1: ATTENDANCE & PAYROLL (moduleDbUrl("attendance")) ----
+
+  data class AttModuleSnapshot(
+    val config: AttConfig = AttConfig(),
+    val staff: List<AttStaffUser> = emptyList(),
+    val userImages: Map<String, String> = emptyMap(),
+    val holidays: List<AttHoliday> = emptyList(),
+    val signatures: Map<String, String> = emptyMap(),
+    val attByDate: Map<String, Map<String, AttDayRecord>> = emptyMap(),
+  )
+
+  suspend fun fetchAttModuleData(): Result<AttModuleSnapshot> = runCatching {
+    val db = moduleDbUrl("attendance")
+    val cfgObj = client.getObjectAtUrl(db, "config").getOrNull()
+    val config = if (cfgObj != null) {
+      AttConfig(
+        startTime = cfgObj.optString("startTime", "08:30"),
+        lateTime = cfgObj.optString("lateTime", "09:10"),
+        endTime = cfgObj.optString("endTime", "19:00"),
+        checkoutUnlockTime = cfgObj.optString("checkoutUnlockTime", "19:00"),
+      )
+    } else AttConfig()
+
+    val staffObj = client.getObjectAtUrl(db, "users").getOrNull()
+    val staffList = mutableListOf<AttStaffUser>()
+    if (staffObj != null) {
+      val keys = staffObj.keys()
+      while (keys.hasNext()) {
+        val uid = keys.next()
+        val o = staffObj.optJSONObject(uid) ?: continue
+        staffList.add(
+          AttStaffUser(
+            uid = uid,
+            id = o.optString("id", uid),
+            name = o.optString("name", ""),
+            designation = o.optString("designation", ""),
+            depot = o.optString("depot", ""),
+            joinDate = o.optString("joinDate", ""),
+            salary = o.optDouble("salary", 0.0),
+            mobile = o.optString("mobile", ""),
+            role = o.optString("role", "DA"),
+            password = o.optString("password", ""),
+            active = o.optBoolean("active", true),
+            deactivatedAt = o.optString("deactivatedAt", ""),
+          )
+        )
+      }
+    }
+
+    val imgsObj = client.getObjectAtUrl(db, "userImages").getOrNull()
+    val imgMap = mutableMapOf<String, String>()
+    if (imgsObj != null) {
+      val keys = imgsObj.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val v = imgsObj.optString(k, "")
+        if (v.isNotBlank() && v != "null") imgMap[k] = v
+      }
+    }
+
+    val holObj = client.getObjectAtUrl(db, "holidays").getOrNull()
+    val holidays = mutableListOf<AttHoliday>()
+    if (holObj != null) {
+      val keys = holObj.keys()
+      while (keys.hasNext()) {
+        val dateStr = keys.next()
+        val nested = holObj.optJSONObject(dateStr)
+        val name = nested?.optString("name", "Holiday") ?: holObj.optString(dateStr, "Holiday")
+        holidays.add(AttHoliday(date = dateStr, name = name))
+      }
+    }
+
+    val sigObj = client.getObjectAtUrl(db, "signatures").getOrNull()
+    val sigMap = mutableMapOf<String, String>()
+    if (sigObj != null) {
+      val keys = sigObj.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val v = sigObj.optString(k, "")
+        if (v.isNotBlank() && v != "null") sigMap[k] = v
+      }
+    }
+
+    val attObj = client.getObjectAtUrl(db, "attendance").getOrNull()
+    val attByDate = mutableMapOf<String, Map<String, AttDayRecord>>()
+    if (attObj != null) {
+      val dateKeys = attObj.keys()
+      while (dateKeys.hasNext()) {
+        val dateStr = dateKeys.next()
+        val dayJson = attObj.optJSONObject(dateStr) ?: continue
+        val perUser = mutableMapOf<String, AttDayRecord>()
+        val uKeys = dayJson.keys()
+        while (uKeys.hasNext()) {
+          val uid = uKeys.next()
+          val r = dayJson.optJSONObject(uid) ?: continue
+          perUser[uid] = AttDayRecord(
+            date = dateStr,
+            uid = uid,
+            status = r.optString("status", "P"),
+            approved = r.optBoolean("approved", true),
+            submittedBy = r.optString("submittedBy", ""),
+            inTime = r.optString("inTime", ""),
+            outTime = r.optString("outTime", ""),
+            inLocation = r.optString("inLocation", ""),
+            outLocation = r.optString("outLocation", ""),
+            image = r.optString("image", ""),
+          )
+        }
+        attByDate[dateStr] = perUser
+      }
+    }
+
+    AttModuleSnapshot(
+      config = config,
+      staff = staffList.sortedWith(compareBy<AttStaffUser> { !it.active }.thenBy { it.id.lowercase() }.thenBy { it.name.lowercase() }),
+      userImages = imgMap,
+      holidays = holidays.sortedByDescending { it.date },
+      signatures = sigMap,
+      attByDate = attByDate,
+    )
+  }
+
+  suspend fun saveAttRecord(rec: AttDayRecord): Result<Unit> {
+    val db = moduleDbUrl("attendance")
+    val obj = JSONObject()
+      .put("status", rec.status)
+      .put("approved", rec.approved)
+      .put("submittedBy", rec.submittedBy)
+      .put("inTime", rec.inTime)
+      .put("outTime", rec.outTime)
+      .put("inLocation", rec.inLocation)
+      .put("outLocation", rec.outLocation)
+    if (rec.image.isNotBlank()) obj.put("image", rec.image)
+    return client.putObjectAtUrl(db, "attendance/${rec.date}/${rec.uid}", obj)
+  }
+
+  suspend fun saveAttBulkDay(date: String, records: List<AttDayRecord>): Result<Unit> {
+    val db = moduleDbUrl("attendance")
+    val dayPatch = JSONObject()
+    records.forEach { rec ->
+      val obj = JSONObject()
+        .put("status", rec.status)
+        .put("approved", rec.approved)
+        .put("submittedBy", rec.submittedBy)
+        .put("inTime", rec.inTime)
+        .put("outTime", rec.outTime)
+        .put("inLocation", rec.inLocation)
+        .put("outLocation", rec.outLocation)
+      dayPatch.put(rec.uid, obj)
+    }
+    return client.patchObjectAtUrl(db, "attendance/$date", dayPatch)
+  }
+
+  suspend fun approveAttRecord(date: String, uid: String, approve: Boolean): Result<Unit> {
+    val db = moduleDbUrl("attendance")
+    return if (approve) {
+      client.patchObjectAtUrl(db, "attendance/$date/$uid", JSONObject().put("approved", true))
+    } else {
+      client.deleteAtUrl(db, "attendance/$date/$uid")
+    }
+  }
+
+  suspend fun deleteAttRecord(date: String, uid: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("attendance"), "attendance/$date/$uid")
+
+  suspend fun saveAttStaff(staff: AttStaffUser, imageDataUrl: String? = null): Result<Unit> {
+    val db = moduleDbUrl("attendance")
+    val uid = staff.uid.ifBlank { Formatters.sanitizeKey(staff.id.ifBlank { staff.name }.lowercase()) }.ifBlank { Formatters.newId("att") }
+    val obj = JSONObject()
+      .put("id", staff.id.trim())
+      .put("name", staff.name.trim())
+      .put("designation", staff.designation.trim())
+      .put("depot", staff.depot.trim())
+      .put("joinDate", staff.joinDate.trim())
+      .put("salary", staff.salary)
+      .put("mobile", staff.mobile.trim())
+      .put("role", staff.role)
+      .put("password", staff.password)
+      .put("active", staff.active)
+      .put("deactivatedAt", staff.deactivatedAt)
+    val res = client.putObjectAtUrl(db, "users/$uid", obj)
+    if (res.isSuccess && !imageDataUrl.isNullOrBlank()) {
+      client.putJsonAtUrl(db, "userImages/$uid", JSONObject.quote(imageDataUrl))
+    }
+    return res
+  }
+
+  suspend fun toggleAttStaffActive(staff: AttStaffUser): Result<Unit> {
+    val db = moduleDbUrl("attendance")
+    val next = !staff.active
+    val patch = JSONObject()
+      .put("active", next)
+      .put("deactivatedAt", if (next) "" else Formatters.todayIso())
+    return client.patchObjectAtUrl(db, "users/${staff.uid}", patch)
+  }
+
+  suspend fun deleteAttStaff(uid: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("attendance"), "users/$uid")
+
+  suspend fun importAttStaffFromDepotUsers(depotUsers: List<AppUser>, existingStaff: List<AttStaffUser>, depotName: String): Result<Int> = runCatching {
+    val db = moduleDbUrl("attendance")
+    val existingIds = existingStaff.map { it.id.lowercase() }.toSet()
+    var count = 0
+    depotUsers.filter { it.isActive }.forEach { u ->
+      val staffId = u.userId.ifBlank { u.key }
+      if (staffId.lowercase() !in existingIds) {
+        val uid = Formatters.sanitizeKey(u.key.ifBlank { staffId })
+        val obj = JSONObject()
+          .put("id", staffId)
+          .put("name", u.name)
+          .put("designation", u.role.label)
+          .put("depot", depotName)
+          .put("joinDate", Formatters.todayIso())
+          .put("salary", 0.0)
+          .put("mobile", u.phone)
+          .put("role", u.role.shortLabel)
+          .put("password", "")
+          .put("active", true)
+        if (client.putObjectAtUrl(db, "users/$uid", obj).isSuccess) count++
+      }
+    }
+    count
+  }
+
+  suspend fun saveAttHoliday(date: String, name: String): Result<Unit> =
+    client.putJsonAtUrl(moduleDbUrl("attendance"), "holidays/$date", JSONObject.quote(name.trim()))
+
+  suspend fun deleteAttHoliday(date: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("attendance"), "holidays/$date")
+
+  suspend fun saveAttConfig(cfg: AttConfig): Result<Unit> {
+    val obj = JSONObject()
+      .put("startTime", cfg.startTime)
+      .put("lateTime", cfg.lateTime)
+      .put("endTime", cfg.endTime)
+      .put("checkoutUnlockTime", cfg.checkoutUnlockTime)
+    return client.putObjectAtUrl(moduleDbUrl("attendance"), "config", obj)
+  }
+
+  suspend fun saveAttSignature(key: String, dataUrl: String): Result<Unit> {
+    val db = moduleDbUrl("attendance")
+    return if (dataUrl.isBlank()) client.deleteAtUrl(db, "signatures/$key")
+    else client.putJsonAtUrl(db, "signatures/$key", JSONObject.quote(dataUrl))
+  }
+
+  // ---- UPGRADED MODULE 2: DAMAGE & REPACKING (moduleDbUrl("damage")) ----
+
+  data class DmgModuleSnapshot(
+    val products: List<DmgProduct> = emptyList(),
+    val reasons: List<DmgReason> = emptyList(),
+    val refR: Int = 0,
+    val refD: Int = 0,
+    val history: List<DmgChallan> = emptyList(),
+    val signatures: DmgSignatures = DmgSignatures(),
+  )
+
+  private val defaultDmgReasons = listOf(
+    DmgReason(name = "Damaged Carton / Outer Box", type = "repacking"),
+    DmgReason(name = "Label Torn / Faded", type = "repacking"),
+    DmgReason(name = "Foil / Blister Press Damage", type = "repacking"),
+    DmgReason(name = "Transit Breakage", type = "damage"),
+    DmgReason(name = "Leakage / Spillage", type = "damage"),
+    DmgReason(name = "Date Expired", type = "damage"),
+    DmgReason(name = "Customer Market Return Damage", type = "damage"),
+    DmgReason(name = "Moisture / Rain Affected", type = "damage"),
+  )
+
+  suspend fun fetchDmgModuleData(): Result<DmgModuleSnapshot> = runCatching {
+    val db = moduleDbUrl("damage")
+    val prodObj = client.getObjectAtUrl(db, "mp_products").getOrNull()
+    val products = mutableListOf<DmgProduct>()
+    if (prodObj != null) {
+      val keys = prodObj.keys()
+      while (keys.hasNext()) {
+        val id = keys.next()
+        val o = prodObj.optJSONObject(id) ?: continue
+        products.add(DmgProduct(id = id, name = o.optString("name", ""), pack = o.optString("pack", ""), mrp = o.optDouble("mrp", 0.0)))
+      }
+    }
+
+    val reasonObj = client.getObjectAtUrl(db, "mp_reasons").getOrNull()
+    val reasons = mutableListOf<DmgReason>()
+    if (reasonObj != null) {
+      val keys = reasonObj.keys()
+      while (keys.hasNext()) {
+        val id = keys.next()
+        val o = reasonObj.optJSONObject(id) ?: continue
+        reasons.add(DmgReason(id = id, name = o.optString("name", ""), type = o.optString("type", "repacking")))
+      }
+    } else {
+      defaultDmgReasons.forEachIndexed { idx, r ->
+        val obj = JSONObject().put("name", r.name).put("type", r.type)
+        val pushed = client.pushObjectAtUrl(db, "mp_reasons", obj).getOrNull() ?: "def_$idx"
+        reasons.add(r.copy(id = pushed))
+      }
+    }
+
+    val cntObj = client.getObjectAtUrl(db, "mp_counters").getOrNull()
+    val refR = cntObj?.optInt("mp_ref_r", 0) ?: 0
+    val refD = cntObj?.optInt("mp_ref_d", 0) ?: 0
+
+    val histObj = client.getObjectAtUrl(db, "mp_history").getOrNull()
+    val history = mutableListOf<DmgChallan>()
+    if (histObj != null) {
+      val keys = histObj.keys()
+      while (keys.hasNext()) {
+        val id = keys.next()
+        val o = histObj.optJSONObject(id) ?: continue
+        val arr = o.optJSONArray("entries")
+        val entries = mutableListOf<DmgEntry>()
+        if (arr != null) {
+          for (i in 0 until arr.length()) {
+            val e = arr.optJSONObject(i) ?: continue
+            entries.add(
+              DmgEntry(
+                product = e.optString("product", ""),
+                packSize = e.optString("packSize", ""),
+                batch = e.optString("batch", ""),
+                mfgDate = e.optString("mfgDate", ""),
+                expDate = e.optString("expDate", ""),
+                qty = e.optInt("qty", 1),
+                mrp = e.optDouble("mrp", 0.0),
+                reason = e.optString("reason", ""),
+                remarks = e.optString("remarks", ""),
+              )
+            )
+          }
+        }
+        history.add(
+          DmgChallan(
+            id = id,
+            type = o.optString("type", "repacking"),
+            ref = o.optString("ref", ""),
+            date = o.optString("date", ""),
+            createdAt = o.optString("createdAt", ""),
+            entries = entries,
+          )
+        )
+      }
+    }
+
+    val sigObj = client.getObjectAtUrl(db, "mp_signatures").getOrNull()
+    val signatures = DmgSignatures(
+      dic = sigObj?.optString("dic", "")?.takeIf { it != "null" }.orEmpty(),
+      srRsm = sigObj?.optString("srRsm", "")?.takeIf { it != "null" }.orEmpty(),
+    )
+
+    DmgModuleSnapshot(
+      products = products.sortedBy { it.name.lowercase() },
+      reasons = reasons,
+      refR = refR,
+      refD = refD,
+      history = history.sortedByDescending { it.id },
+      signatures = signatures,
+    )
+  }
+
+  suspend fun saveDmgChallan(challan: DmgChallan, nextCounter: Int): Result<Unit> {
+    val db = moduleDbUrl("damage")
+    val tsId = challan.id.ifBlank { System.currentTimeMillis().toString() }
+    val arr = JSONArray()
+    challan.entries.forEach { e ->
+      arr.put(
+        JSONObject()
+          .put("product", e.product)
+          .put("packSize", e.packSize)
+          .put("batch", e.batch)
+          .put("mfgDate", e.mfgDate)
+          .put("expDate", e.expDate)
+          .put("qty", e.qty)
+          .put("mrp", e.mrp)
+          .put("reason", e.reason)
+          .put("remarks", e.remarks)
+      )
+    }
+    val obj = JSONObject()
+      .put("type", challan.type)
+      .put("ref", challan.ref)
+      .put("date", challan.date)
+      .put("createdAt", challan.createdAt.ifBlank { Formatters.todayIso() })
+      .put("entries", arr)
+    val res = client.putObjectAtUrl(db, "mp_history/$tsId", obj)
+    if (res.isSuccess) {
+      val cntKey = if (challan.type == "damage") "mp_ref_d" else "mp_ref_r"
+      client.putJsonAtUrl(db, "mp_counters/$cntKey", nextCounter.toString())
+    }
+    return res
+  }
+
+  suspend fun deleteDmgChallan(id: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("damage"), "mp_history/$id")
+
+  suspend fun saveDmgProduct(p: DmgProduct): Result<String> {
+    val db = moduleDbUrl("damage")
+    val obj = JSONObject()
+      .put("name", p.name.trim())
+      .put("pack", p.pack.trim())
+      .put("mrp", p.mrp)
+    return if (p.id.isBlank()) client.pushObjectAtUrl(db, "mp_products", obj)
+    else client.patchObjectAtUrl(db, "mp_products/${p.id}", obj).map { p.id }
+  }
+
+  suspend fun importDmgProductsCsv(csvText: String): Result<Int> = runCatching {
+    val db = moduleDbUrl("damage")
+    var imported = 0
+    csvText.lines().drop(1).forEach { line ->
+      val parts = line.split(",").map { it.trim().trim('"') }
+      if (parts.isNotEmpty() && parts[0].isNotBlank()) {
+        val obj = JSONObject()
+          .put("name", parts[0])
+          .put("pack", parts.getOrNull(1).orEmpty())
+          .put("mrp", parts.getOrNull(2)?.toDoubleOrNull() ?: 0.0)
+        if (client.pushObjectAtUrl(db, "mp_products", obj).isSuccess) imported++
+      }
+    }
+    imported
+  }
+
+  suspend fun deleteDmgProduct(id: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("damage"), "mp_products/$id")
+
+  suspend fun saveDmgReason(name: String, type: String): Result<String> =
+    client.pushObjectAtUrl(moduleDbUrl("damage"), "mp_reasons", JSONObject().put("name", name.trim()).put("type", type))
+
+  suspend fun deleteDmgReason(id: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("damage"), "mp_reasons/$id")
+
+  suspend fun saveDmgSignature(key: String, dataUrl: String): Result<Unit> {
+    val db = moduleDbUrl("damage")
+    return if (dataUrl.isBlank()) client.deleteAtUrl(db, "mp_signatures/$key")
+    else client.putJsonAtUrl(db, "mp_signatures/$key", JSONObject.quote(dataUrl))
+  }
+
+  // ---- UPGRADED MODULE 3: DCC APPLICATION (moduleDbUrl("dcc")) ----
+
+  data class DccModuleSnapshot(
+    val forms: List<DccForm> = emptyList(),
+    val applicants: List<DccApplicant> = emptyList(),
+    val amList: List<DccMgmtPerson> = emptyList(),
+    val rsmList: List<DccMgmtPerson> = emptyList(),
+    val users: List<DccUserAccount> = emptyList(),
+  )
+
+  private fun parseMgmtMap(obj: JSONObject?): List<DccMgmtPerson> {
+    val list = mutableListOf<DccMgmtPerson>()
+    if (obj == null) return list
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+      val id = keys.next()
+      val o = obj.optJSONObject(id) ?: continue
+      list.add(
+        DccMgmtPerson(
+          id = o.optString("id", id).ifBlank { id },
+          name = o.optString("name", ""),
+          region = o.optString("region", ""),
+          phone = o.optString("phone", ""),
+        )
+      )
+    }
+    return list.sortedBy { it.name.lowercase() }
+  }
+
+  suspend fun fetchDccModuleData(): Result<DccModuleSnapshot> = runCatching {
+    val db = moduleDbUrl("dcc")
+    val formsObj = client.getObjectAtUrl(db, "forms").getOrNull()
+    val forms = mutableListOf<DccForm>()
+    if (formsObj != null) {
+      val keys = formsObj.keys()
+      while (keys.hasNext()) {
+        val k = keys.next()
+        val o = formsObj.optJSONObject(k) ?: continue
+        val sig = o.optJSONObject("signatures")
+        forms.add(
+          DccForm(
+            key = k,
+            formNumber = o.optString("formNumber", ""),
+            formId = o.optString("formId", ""),
+            dateBangla = o.optString("dateBangla", ""),
+            chemistCode = o.optString("chemistCode", ""),
+            pharmacyName = o.optString("pharmacyName", ""),
+            pharmacyAddress = o.optString("pharmacyAddress", ""),
+            dccName = o.optString("dccName", ""),
+            dccMobile = o.optString("dccMobile", ""),
+            startDate = o.optString("startDate", ""),
+            endDate = o.optString("endDate", ""),
+            salesAmount = o.optDouble("salesAmount", 0.0),
+            discountPercent = o.optDouble("discountPercent", 0.0),
+            applicantId = o.optString("applicantId", ""),
+            depotName = o.optString("depotName", "Kushtia"),
+            region = o.optString("region", ""),
+            territory = o.optString("territory", ""),
+            mpoName = o.optString("mpoName", ""),
+            amName = o.optString("amName", ""),
+            rsmName = o.optString("rsmName", ""),
+            dicName = o.optString("dicName", ""),
+            dicDate = o.optString("dicDate", ""),
+            chemistSignText = o.optString("chemistSignText", ""),
+            signatures = DccSignatures(
+              mpo = sig?.optString("mpo", "")?.takeIf { it != "null" }.orEmpty(),
+              am = sig?.optString("am", "")?.takeIf { it != "null" }.orEmpty(),
+              rsm = sig?.optString("rsm", "")?.takeIf { it != "null" }.orEmpty(),
+              pmd = sig?.optString("pmd", "")?.takeIf { it != "null" }.orEmpty(),
+              hop = sig?.optString("hop", "")?.takeIf { it != "null" }.orEmpty(),
+              it = sig?.optString("it", "")?.takeIf { it != "null" }.orEmpty(),
+              dic = sig?.optString("dic", "")?.takeIf { it != "null" }.orEmpty(),
+            ),
+            status = o.optString("status", "Pending at AM"),
+            remarks = o.optString("remarks", ""),
+            createdBy = o.optString("createdBy", ""),
+            createdAt = o.optString("createdAt", ""),
+            updatedAt = o.optString("updatedAt", ""),
+          )
+        )
+      }
+    }
+
+    val appObj = client.getObjectAtUrl(db, "applicants").getOrNull()
+    val applicants = mutableListOf<DccApplicant>()
+    if (appObj != null) {
+      val keys = appObj.keys()
+      while (keys.hasNext()) {
+        val id = keys.next()
+        val o = appObj.optJSONObject(id) ?: continue
+        applicants.add(
+          DccApplicant(
+            id = o.optString("id", id).ifBlank { id },
+            name = o.optString("name", ""),
+            depotName = o.optString("depotName", ""),
+            region = o.optString("region", ""),
+            territory = o.optString("territory", ""),
+            mobile = o.optString("mobile", ""),
+          )
+        )
+      }
+    }
+
+    val amList = parseMgmtMap(client.getObjectAtUrl(db, "management/am").getOrNull())
+    val rsmList = parseMgmtMap(client.getObjectAtUrl(db, "management/rsm").getOrNull())
+
+    val usersObj = client.getObjectAtUrl(db, "users").getOrNull()
+    val users = mutableListOf<DccUserAccount>()
+    if (usersObj != null) {
+      val keys = usersObj.keys()
+      while (keys.hasNext()) {
+        val id = keys.next()
+        val o = usersObj.optJSONObject(id) ?: continue
+        users.add(
+          DccUserAccount(
+            id = id,
+            username = o.optString("username", id),
+            role = o.optString("role", "MPO"),
+            name = o.optString("name", ""),
+            password = o.optString("password", ""),
+          )
+        )
+      }
+    }
+
+    DccModuleSnapshot(
+      forms = forms.sortedByDescending { it.updatedAt.ifBlank { it.createdAt } },
+      applicants = applicants.sortedBy { it.name.lowercase() },
+      amList = amList,
+      rsmList = rsmList,
+      users = users.sortedBy { it.username.lowercase() },
+    )
+  }
+
+  suspend fun saveDccForm(form: DccForm): Result<String> {
+    val db = moduleDbUrl("dcc")
+    val key = form.key.ifBlank { Formatters.sanitizeKey(form.formNumber.ifBlank { "dcc_${System.currentTimeMillis()}" }) }
+    val sigObj = JSONObject()
+      .put("mpo", form.signatures.mpo)
+      .put("am", form.signatures.am)
+      .put("rsm", form.signatures.rsm)
+      .put("pmd", form.signatures.pmd)
+      .put("hop", form.signatures.hop)
+      .put("it", form.signatures.it)
+      .put("dic", form.signatures.dic)
+    val nowIso = Formatters.todayIso() + "T" + java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+    val obj = JSONObject()
+      .put("formNumber", form.formNumber.trim().uppercase())
+      .put("formId", form.formId.trim().uppercase())
+      .put("dateBangla", form.dateBangla)
+      .put("chemistCode", form.chemistCode.trim().uppercase())
+      .put("pharmacyName", form.pharmacyName.trim().uppercase())
+      .put("pharmacyAddress", form.pharmacyAddress.trim().uppercase())
+      .put("dccName", form.dccName.trim().uppercase())
+      .put("dccMobile", form.dccMobile.trim())
+      .put("startDate", form.startDate)
+      .put("endDate", form.endDate)
+      .put("salesAmount", form.salesAmount)
+      .put("discountPercent", form.discountPercent)
+      .put("applicantId", form.applicantId.trim().uppercase())
+      .put("depotName", form.depotName.trim().uppercase())
+      .put("region", form.region.trim().uppercase())
+      .put("territory", form.territory.trim().uppercase())
+      .put("mpoName", form.mpoName.trim().uppercase())
+      .put("amName", form.amName.trim().uppercase())
+      .put("rsmName", form.rsmName.trim().uppercase())
+      .put("dicName", form.dicName.trim().uppercase())
+      .put("dicDate", form.dicDate)
+      .put("chemistSignText", form.chemistSignText.trim().uppercase())
+      .put("signatures", sigObj)
+      .put("status", form.status)
+      .put("remarks", form.remarks)
+      .put("createdBy", form.createdBy)
+      .put("createdAt", form.createdAt.ifBlank { nowIso })
+      .put("updatedAt", nowIso)
+    return client.putObjectAtUrl(db, "forms/$key", obj).map { key }
+  }
+
+  suspend fun transitionDccForm(key: String, nextStatus: String, remarks: String): Result<Unit> {
+    val db = moduleDbUrl("dcc")
+    val nowIso = Formatters.todayIso() + "T" + java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+    val patch = JSONObject()
+      .put("status", nextStatus)
+      .put("remarks", remarks)
+      .put("updatedAt", nowIso)
+    return client.patchObjectAtUrl(db, "forms/$key", patch)
+  }
+
+  suspend fun deleteDccForm(key: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("dcc"), "forms/$key")
+
+  suspend fun saveDccApplicant(a: DccApplicant): Result<Unit> {
+    val db = moduleDbUrl("dcc")
+    val id = Formatters.sanitizeKey(a.id.ifBlank { Formatters.newId("app") }.uppercase())
+    val obj = JSONObject()
+      .put("id", id)
+      .put("name", a.name.trim().uppercase())
+      .put("depotName", a.depotName.trim().uppercase())
+      .put("region", a.region.trim().uppercase())
+      .put("territory", a.territory.trim().uppercase())
+      .put("mobile", a.mobile.trim())
+    return client.putObjectAtUrl(db, "applicants/$id", obj)
+  }
+
+  suspend fun saveDccMgmtPerson(node: String, p: DccMgmtPerson): Result<Unit> {
+    val db = moduleDbUrl("dcc")
+    val id = Formatters.sanitizeKey(p.id.ifBlank { Formatters.newId(node) })
+    val obj = JSONObject()
+      .put("id", id)
+      .put("name", p.name.trim().uppercase())
+      .put("region", p.region.trim().uppercase())
+      .put("phone", p.phone.trim())
+    return client.putObjectAtUrl(db, "management/$node/$id", obj)
+  }
+
+  suspend fun saveDccUserAccount(u: DccUserAccount): Result<Unit> {
+    val db = moduleDbUrl("dcc")
+    val id = Formatters.sanitizeKey(u.id.ifBlank { u.username.lowercase() })
+    val obj = JSONObject()
+      .put("username", u.username.trim())
+      .put("role", u.role)
+      .put("name", u.name.trim())
+      .put("password", u.password)
+    return client.putObjectAtUrl(db, "users/$id", obj)
+  }
+
+  suspend fun deleteDccMasterItem(path: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("dcc"), path)
+
+  // ---- UPGRADED MODULE 4: DOCTOR HONORARIUM (moduleDbUrl("honorarium")) ----
+
+  data class HonModuleSnapshot(
+    val doctors: List<HonDoctor> = emptyList(),
+    val mpos: List<HonMpo> = emptyList(),
+    val payOrders: List<HonPayOrder> = emptyList(),
+    val mpoSalesByMonth: Map<String, Map<String, HonSalesEntry>> = emptyMap(),
+    val salesWiseByMonth: Map<String, Map<String, Map<String, HonSalesAlloc>>> = emptyMap(),
+    val holdupsByMonth: Map<String, Set<String>> = emptyMap(),
+    val areas: List<String> = emptyList(),
+    val settings: HonSettings = HonSettings(),
+  )
+
+  suspend fun fetchHonModuleData(): Result<HonModuleSnapshot> = runCatching {
+    val db = moduleDbUrl("honorarium")
+
+    val docsObj = client.getObjectAtUrl(db, "doctors").getOrNull()
+    val doctors = mutableListOf<HonDoctor>()
+    if (docsObj != null) {
+      val keys = docsObj.keys()
+      while (keys.hasNext()) {
+        val id = keys.next()
+        val o = docsObj.optJSONObject(id) ?: continue
+        val histArr = o.optJSONArray("mpoHistory")
+        val hist = mutableListOf<HonMpoTransfer>()
+        if (histArr != null) {
+          for (i in 0 until histArr.length()) {
+            val h = histArr.optJSONObject(i) ?: continue
+            hist.add(HonMpoTransfer(h.optString("date"), h.optString("prevMpoId"), h.optString("newMpoId")))
+          }
+        }
+        doctors.add(
+          HonDoctor(
+            id = id,
+            doctorId = o.optString("doctorId", o.optString("id", id)),
+            name = o.optString("name", ""),
+            degree = o.optString("degree", ""),
+            specialty = o.optString("specialty", ""),
+            chamber = o.optString("chamber", ""),
+            mobile = o.optString("mobile", ""),
+            territory = o.optString("territory", ""),
+            amount = o.optDouble("amount", 0.0),
+            bankName = o.optString("bankName", ""),
+            acNo = o.optString("acNo", ""),
+            branchName = o.optString("branchName", ""),
+            assignedMpoId = o.optString("assignedMpoId", ""),
+            mpoHistory = hist,
+            active = o.optBoolean("active", true),
+          )
+        )
+      }
+    }
+
+    val mpoObj = client.getObjectAtUrl(db, "mpos").getOrNull()
+    val mpos = mutableListOf<HonMpo>()
+    if (mpoObj != null) {
+      val keys = mpoObj.keys()
+      while (keys.hasNext()) {
+        val id = keys.next()
+        val o = mpoObj.optJSONObject(id) ?: continue
+        mpos.add(
+          HonMpo(
+            id = id,
+            name = o.optString("name", ""),
+            employeeId = o.optString("employeeId", ""),
+            area = o.optString("area", ""),
+            territory = o.optString("territory", ""),
+            mobile = o.optString("mobile", ""),
+            joiningDate = o.optString("joiningDate", ""),
+            active = o.optBoolean("active", true),
+          )
+        )
+      }
+    }
+
+    val poObj = client.getObjectAtUrl(db, "honorarium").getOrNull()
+    val payOrders = mutableListOf<HonPayOrder>()
+    if (poObj != null) {
+      val keys = poObj.keys()
+      while (keys.hasNext()) {
+        val id = keys.next()
+        val o = poObj.optJSONObject(id) ?: continue
+        payOrders.add(
+          HonPayOrder(
+            id = id,
+            doctorId = o.optString("doctorId", ""),
+            mpoId = o.optString("mpoId", ""),
+            amount = o.optDouble("amount", 0.0),
+            month = o.optString("month", ""),
+            payOrderNo = o.optString("payOrderNo", ""),
+            poDate = o.optString("poDate", ""),
+            poType = o.optString("poType", "In Favor of Doctor"),
+            commission = o.optDouble("commission", 0.0),
+            vat = o.optDouble("vat", 0.0),
+            tp1 = o.optDouble("tp1", 0.0),
+            tp2 = o.optDouble("tp2", 0.0),
+            remarks = o.optString("remarks", ""),
+            poImage = o.optString("poImage", "").takeIf { it != "null" }.orEmpty(),
+            isCancelled = o.optBoolean("isCancelled", false),
+          )
+        )
+      }
+    }
+
+    val salesObj = client.getObjectAtUrl(db, "mpoSales").getOrNull()
+    val mpoSalesByMonth = mutableMapOf<String, Map<String, HonSalesEntry>>()
+    if (salesObj != null) {
+      val months = salesObj.keys()
+      while (months.hasNext()) {
+        val ym = months.next()
+        val mMapObj = salesObj.optJSONObject(ym) ?: continue
+        val perMpo = mutableMapOf<String, HonSalesEntry>()
+        val mIds = mMapObj.keys()
+        while (mIds.hasNext()) {
+          val mid = mIds.next()
+          val s = mMapObj.optJSONObject(mid) ?: continue
+          perMpo[mid] = HonSalesEntry(mpoId = mid, month = ym, tp1 = s.optDouble("tp1", 0.0), tp2 = s.optDouble("tp2", 0.0), commit = s.optDouble("commit", 0.0))
+        }
+        mpoSalesByMonth[ym] = perMpo
+      }
+    }
+
+    val swObj = client.getObjectAtUrl(db, "salesWiseHonorarium").getOrNull()
+    val salesWiseByMonth = mutableMapOf<String, Map<String, Map<String, HonSalesAlloc>>>()
+    if (swObj != null) {
+      val months = swObj.keys()
+      while (months.hasNext()) {
+        val ym = months.next()
+        val mObj = swObj.optJSONObject(ym) ?: continue
+        val byMpo = mutableMapOf<String, Map<String, HonSalesAlloc>>()
+        val mIds = mObj.keys()
+        while (mIds.hasNext()) {
+          val mid = mIds.next()
+          val dObj = mObj.optJSONObject(mid) ?: continue
+          val byDoc = mutableMapOf<String, HonSalesAlloc>()
+          val dIds = dObj.keys()
+          while (dIds.hasNext()) {
+            val did = dIds.next()
+            val a = dObj.optJSONObject(did) ?: continue
+            byDoc[did] = HonSalesAlloc(amount = a.optDouble("amount", 0.0), defaultAmount = a.optDouble("defaultAmount", 0.0), manuallyEdited = a.optBoolean("manuallyEdited", false))
+          }
+          byMpo[mid] = byDoc
+        }
+        salesWiseByMonth[ym] = byMpo
+      }
+    }
+
+    val holdObj = client.getObjectAtUrl(db, "holdups").getOrNull()
+    val holdupsByMonth = mutableMapOf<String, Set<String>>()
+    if (holdObj != null) {
+      val months = holdObj.keys()
+      while (months.hasNext()) {
+        val ym = months.next()
+        val hMap = holdObj.optJSONObject(ym) ?: continue
+        val set = mutableSetOf<String>()
+        val dIds = hMap.keys()
+        while (dIds.hasNext()) {
+          val did = dIds.next()
+          if (hMap.optBoolean(did, false)) set.add(did)
+        }
+        holdupsByMonth[ym] = set
+      }
+    }
+
+    val areasRaw = client.getRawAtUrl(db, "areas").getOrNull().orEmpty()
+    val areas = mutableListOf<String>()
+    if (areasRaw.isNotBlank() && areasRaw != "null") {
+      val parsed = runCatching { JSONTokener(areasRaw).nextValue() }.getOrNull()
+      when (parsed) {
+        is JSONArray -> for (i in 0 until parsed.length()) parsed.optString(i).takeIf { it.isNotBlank() }?.let { areas.add(it) }
+        is JSONObject -> {
+          val keys = parsed.keys()
+          while (keys.hasNext()) parsed.optString(keys.next()).takeIf { it.isNotBlank() }?.let { areas.add(it) }
+        }
+      }
+    }
+
+    val setObj = client.getObjectAtUrl(db, "settings").getOrNull()
+    val settings = if (setObj != null) {
+      val slabsArr = setObj.optJSONArray("commissionSlabs")
+      val slabs = mutableListOf<HonSlab>()
+      if (slabsArr != null) {
+        for (i in 0 until slabsArr.length()) {
+          val s = slabsArr.optJSONObject(i) ?: continue
+          slabs.add(HonSlab(s.optDouble("min", 0.0), s.optDouble("max", 0.0), s.optDouble("commission", 0.0)))
+        }
+      }
+      val qs = setObj.optJSONObject("qualifiedSales")
+      val sigs = setObj.optJSONObject("signatures")
+      HonSettings(
+        defaultType = setObj.optString("defaultType", "In Favor of Doctor"),
+        commissionSlabs = slabs.ifEmpty { HonSettings().commissionSlabs },
+        qualifiedCurrentMonth = qs?.optDouble("currentMonth", 80000.0) ?: 80000.0,
+        qualifiedNextMonth = qs?.optDouble("nextMonth", 80000.0) ?: 80000.0,
+        dicSign = sigs?.optString("dic", "")?.takeIf { it != "null" }.orEmpty(),
+        rsmSign = sigs?.optString("rsm", "")?.takeIf { it != "null" }.orEmpty(),
+      )
+    } else HonSettings()
+
+    HonModuleSnapshot(
+      doctors = doctors.sortedBy { it.name.lowercase() },
+      mpos = mpos.sortedBy { it.name.lowercase() },
+      payOrders = payOrders.sortedByDescending { it.poDate.ifBlank { it.month } },
+      mpoSalesByMonth = mpoSalesByMonth,
+      salesWiseByMonth = salesWiseByMonth,
+      holdupsByMonth = holdupsByMonth,
+      areas = areas.distinct().sorted(),
+      settings = settings,
+    )
+  }
+
+  suspend fun saveHonPayOrder(po: HonPayOrder): Result<String> {
+    val db = moduleDbUrl("honorarium")
+    val obj = JSONObject()
+      .put("doctorId", po.doctorId)
+      .put("mpoId", po.mpoId)
+      .put("amount", po.amount)
+      .put("month", po.month)
+      .put("payOrderNo", po.payOrderNo.trim())
+      .put("poDate", po.poDate)
+      .put("poType", po.poType)
+      .put("commission", po.commission)
+      .put("vat", po.vat)
+      .put("tp1", po.tp1)
+      .put("tp2", po.tp2)
+      .put("remarks", po.remarks.trim())
+      .put("poImage", po.poImage)
+      .put("isCancelled", po.isCancelled)
+    return if (po.id.isBlank()) client.pushObjectAtUrl(db, "honorarium", obj)
+    else client.putObjectAtUrl(db, "honorarium/${po.id}", obj).map { po.id }
+  }
+
+  suspend fun quickSaveHonPoNo(id: String, poNo: String): Result<Unit> =
+    client.patchObjectAtUrl(moduleDbUrl("honorarium"), "honorarium/$id", JSONObject().put("payOrderNo", poNo.trim()))
+
+  suspend fun toggleCancelHonPo(id: String, isCancelled: Boolean): Result<Unit> =
+    client.patchObjectAtUrl(moduleDbUrl("honorarium"), "honorarium/$id", JSONObject().put("isCancelled", isCancelled))
+
+  suspend fun deleteHonPayOrder(id: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("honorarium"), "honorarium/$id")
+
+  suspend fun saveHonMpoSale(ym: String, entry: HonSalesEntry): Result<Unit> {
+    val obj = JSONObject().put("tp1", entry.tp1).put("tp2", entry.tp2).put("commit", entry.commit)
+    return client.putObjectAtUrl(moduleDbUrl("honorarium"), "mpoSales/$ym/${entry.mpoId}", obj)
+  }
+
+  suspend fun saveHonSalesAlloc(ym: String, mpoId: String, docId: String, alloc: HonSalesAlloc): Result<Unit> {
+    val obj = JSONObject()
+      .put("amount", alloc.amount)
+      .put("defaultAmount", alloc.defaultAmount)
+      .put("manuallyEdited", alloc.manuallyEdited)
+    return client.putObjectAtUrl(moduleDbUrl("honorarium"), "salesWiseHonorarium/$ym/$mpoId/$docId", obj)
+  }
+
+  suspend fun autoDistributeHonMonth(
+    ym: String,
+    doctors: List<HonDoctor>,
+    mpos: List<HonMpo>,
+    salesMap: Map<String, HonSalesEntry>,
+    qualifiedLimit: Double,
+  ): Result<Int> = runCatching {
+    val db = moduleDbUrl("honorarium")
+    var updated = 0
+    mpos.filter { it.active }.forEach { mpo ->
+      val tp2 = salesMap[mpo.id]?.tp2 ?: 0.0
+      val earned = if (tp2 < qualifiedLimit) 0.0 else 2000.0 + kotlin.math.floor(kotlin.math.max(0.0, tp2 - 80000.0) / 10000.0) * 1000.0
+      val mpoDocs = doctors.filter { it.active && it.assignedMpoId == mpo.id }
+      if (mpoDocs.isNotEmpty()) {
+        val totalBase = mpoDocs.sumOf { it.amount }
+        mpoDocs.forEach { d ->
+          val share = if (earned <= 0.0) 0.0
+          else if (totalBase > 0.0) kotlin.math.round((d.amount / totalBase) * earned)
+          else kotlin.math.round(earned / mpoDocs.size)
+          val obj = JSONObject().put("amount", share).put("defaultAmount", share).put("manuallyEdited", false)
+          if (client.putObjectAtUrl(db, "salesWiseHonorarium/$ym/${mpo.id}/${d.id}", obj).isSuccess) updated++
+        }
+      }
+    }
+    updated
+  }
+
+  suspend fun toggleHonHold(ym: String, docId: String, hold: Boolean): Result<Unit> {
+    val db = moduleDbUrl("honorarium")
+    return if (hold) client.putJsonAtUrl(db, "holdups/$ym/$docId", "true")
+    else client.deleteAtUrl(db, "holdups/$ym/$docId")
+  }
+
+  suspend fun saveHonDoctor(doc: HonDoctor, prevAssignedMpoId: String): Result<String> {
+    val db = moduleDbUrl("honorarium")
+    val hist = doc.mpoHistory.toMutableList()
+    if (doc.id.isNotBlank() && prevAssignedMpoId.isNotBlank() && prevAssignedMpoId != doc.assignedMpoId) {
+      hist.add(HonMpoTransfer(date = Formatters.todayIso(), prevMpoId = prevAssignedMpoId, newMpoId = doc.assignedMpoId))
+    } else if (doc.id.isBlank() && doc.assignedMpoId.isNotBlank()) {
+      hist.add(HonMpoTransfer(date = Formatters.todayIso(), prevMpoId = "", newMpoId = doc.assignedMpoId))
+    }
+    val histArr = JSONArray()
+    hist.forEach { h ->
+      histArr.put(JSONObject().put("date", h.date).put("prevMpoId", h.prevMpoId).put("newMpoId", h.newMpoId))
+    }
+    val obj = JSONObject()
+      .put("id", doc.doctorId.trim().uppercase())
+      .put("doctorId", doc.doctorId.trim().uppercase())
+      .put("name", doc.name.trim())
+      .put("degree", doc.degree.trim())
+      .put("specialty", doc.specialty.trim())
+      .put("chamber", doc.chamber.trim())
+      .put("mobile", doc.mobile.trim())
+      .put("territory", doc.territory.trim())
+      .put("amount", doc.amount)
+      .put("bankName", doc.bankName.trim())
+      .put("acNo", doc.acNo.trim())
+      .put("branchName", doc.branchName.trim())
+      .put("assignedMpoId", doc.assignedMpoId)
+      .put("mpoHistory", histArr)
+      .put("active", doc.active)
+    return if (doc.id.isBlank()) client.pushObjectAtUrl(db, "doctors", obj)
+    else client.putObjectAtUrl(db, "doctors/${doc.id}", obj).map { doc.id }
+  }
+
+  suspend fun deleteHonDoctor(id: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("honorarium"), "doctors/$id")
+
+  suspend fun saveHonMpo(mpo: HonMpo): Result<String> {
+    val db = moduleDbUrl("honorarium")
+    val obj = JSONObject()
+      .put("name", mpo.name.trim())
+      .put("employeeId", mpo.employeeId.trim())
+      .put("area", mpo.area.trim())
+      .put("territory", mpo.territory.trim())
+      .put("mobile", mpo.mobile.trim())
+      .put("joiningDate", mpo.joiningDate.trim())
+      .put("active", mpo.active)
+    return if (mpo.id.isBlank()) client.pushObjectAtUrl(db, "mpos", obj)
+    else client.putObjectAtUrl(db, "mpos/${mpo.id}", obj).map { mpo.id }
+  }
+
+  suspend fun deleteHonMpo(id: String): Result<Unit> =
+    client.deleteAtUrl(moduleDbUrl("honorarium"), "mpos/$id")
+
+  suspend fun saveHonSettings(settings: HonSettings): Result<Unit> {
+    val slabsArr = JSONArray()
+    settings.commissionSlabs.forEach { s ->
+      slabsArr.put(JSONObject().put("min", s.min).put("max", s.max).put("commission", s.commission))
+    }
+    val obj = JSONObject()
+      .put("defaultType", settings.defaultType)
+      .put("commissionSlabs", slabsArr)
+      .put("qualifiedSales", JSONObject().put("currentMonth", settings.qualifiedCurrentMonth).put("nextMonth", settings.qualifiedNextMonth))
+      .put("signatures", JSONObject().put("dic", settings.dicSign).put("rsm", settings.rsmSign))
+    return client.putObjectAtUrl(moduleDbUrl("honorarium"), "settings", obj)
+  }
+
+  suspend fun saveHonSignature(key: String, dataUrl: String): Result<Unit> {
+    val db = moduleDbUrl("honorarium")
+    return if (dataUrl.isBlank()) client.deleteAtUrl(db, "settings/signatures/$key")
+    else client.putJsonAtUrl(db, "settings/signatures/$key", JSONObject.quote(dataUrl))
+  }
+
+  suspend fun saveHonAreas(areas: List<String>): Result<Unit> {
+    val arr = JSONArray()
+    areas.distinct().forEach { arr.put(it) }
+    return client.putJsonAtUrl(moduleDbUrl("honorarium"), "areas", arr.toString())
+  }
 }

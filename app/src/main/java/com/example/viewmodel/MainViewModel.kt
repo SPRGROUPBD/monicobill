@@ -10,6 +10,10 @@ import com.example.data.SessionManager
 import com.example.model.AppSuite
 import com.example.model.AppTab
 import com.example.model.AppUser
+import com.example.model.AttConfig
+import com.example.model.AttDayRecord
+import com.example.model.AttHoliday
+import com.example.model.AttStaffUser
 import com.example.model.AttendanceRecord
 import com.example.model.BankDeposit
 import com.example.model.BankItem
@@ -18,7 +22,11 @@ import com.example.model.ConvBill
 import com.example.model.ConvIou
 import com.example.model.ConvLocation
 import com.example.model.DamageRepacking
+import com.example.model.DccApplicant
 import com.example.model.DccApplication
+import com.example.model.DccForm
+import com.example.model.DccMgmtPerson
+import com.example.model.DccUserAccount
 import com.example.model.DeletePreviewRow
 import com.example.model.DeliveryBill
 import com.example.model.DepotBillItem
@@ -26,9 +34,19 @@ import com.example.model.DepotCategory
 import com.example.model.DepotConfig
 import com.example.model.DepotParticular
 import com.example.model.DinnerBill
+import com.example.model.DmgChallan
+import com.example.model.DmgProduct
+import com.example.model.DmgReason
+import com.example.model.DmgSignatures
 import com.example.model.DoctorHonorarium
 import com.example.model.ExpenseItem
 import com.example.model.HolidayInfo
+import com.example.model.HonDoctor
+import com.example.model.HonMpo
+import com.example.model.HonPayOrder
+import com.example.model.HonSalesAlloc
+import com.example.model.HonSalesEntry
+import com.example.model.HonSettings
 import com.example.model.HsabBill
 import com.example.model.IouItem
 import com.example.model.LunchBill
@@ -110,6 +128,39 @@ data class AppUiState(
   val dccApplications: List<DccApplication> = emptyList(),
   val doctorHonorariums: List<DoctorHonorarium> = emptyList(),
 
+  // Upgraded Attendance & Payroll module
+  val attConfig: AttConfig = AttConfig(),
+  val attStaff: List<AttStaffUser> = emptyList(),
+  val attUserImages: Map<String, String> = emptyMap(),
+  val attHolidays: List<AttHoliday> = emptyList(),
+  val attSignatures: Map<String, String> = emptyMap(),
+  val attByDate: Map<String, Map<String, AttDayRecord>> = emptyMap(),
+
+  // Upgraded Damage & Repacking module
+  val dmgProducts: List<DmgProduct> = emptyList(),
+  val dmgReasons: List<DmgReason> = emptyList(),
+  val dmgRefR: Int = 0,
+  val dmgRefD: Int = 0,
+  val dmgHistory: List<DmgChallan> = emptyList(),
+  val dmgSignatures: DmgSignatures = DmgSignatures(),
+
+  // Upgraded DCC Application module
+  val dccForms: List<DccForm> = emptyList(),
+  val dccApplicants: List<DccApplicant> = emptyList(),
+  val dccAmList: List<DccMgmtPerson> = emptyList(),
+  val dccRsmList: List<DccMgmtPerson> = emptyList(),
+  val dccUsers: List<DccUserAccount> = emptyList(),
+
+  // Upgraded Doctor Honorarium module
+  val honDoctors: List<HonDoctor> = emptyList(),
+  val honMpos: List<HonMpo> = emptyList(),
+  val honPayOrders: List<HonPayOrder> = emptyList(),
+  val honMpoSalesByMonth: Map<String, Map<String, HonSalesEntry>> = emptyMap(),
+  val honSalesWiseByMonth: Map<String, Map<String, Map<String, HonSalesAlloc>>> = emptyMap(),
+  val honHoldupsByMonth: Map<String, Set<String>> = emptyMap(),
+  val honAreas: List<String> = emptyList(),
+  val honSettings: HonSettings = HonSettings(),
+
   // Multi-depot & Setting state
   val depots: List<DepotConfig> = listOf(FirebaseConfig.defaultDepot()),
   val activeDepot: DepotConfig = FirebaseConfig.defaultDepot(),
@@ -138,14 +189,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     restoreSession()
   }
 
+  private fun isAdminOrSys(role: UserRole?): Boolean =
+    role == UserRole.SYSTEMADMIN || role == UserRole.ADMIN
+
   private fun resolveDepotForUser(user: AppUser, depots: List<DepotConfig>): DepotConfig {
     val list = depots.ifEmpty { listOf(FirebaseConfig.defaultDepot()) }
-    return if (user.role == UserRole.SYSTEMADMIN) {
-      val savedId = sessionManager.loadActiveDepotId()
-      list.firstOrNull { it.id == savedId } ?: list.firstOrNull { it.isDefault } ?: list.first()
+    val assigned = list.firstOrNull { user.depotId.isNotBlank() && it.id.equals(user.depotId, ignoreCase = true) }
+      ?: list.firstOrNull { user.depot.isNotBlank() && it.name.equals(user.depot, ignoreCase = true) }
+    return if (isAdminOrSys(user.role)) {
+      if (sessionManager.hasSavedActiveDepot()) {
+        val savedId = sessionManager.loadActiveDepotId()
+        list.firstOrNull { it.id == savedId && it.isActive }
+          ?: assigned
+          ?: list.firstOrNull { it.isDefault }
+          ?: list.first()
+      } else {
+        assigned
+          ?: list.firstOrNull { it.isDefault }
+          ?: list.first()
+      }
     } else {
-      list.firstOrNull { user.depotId.isNotBlank() && it.id.equals(user.depotId, ignoreCase = true) }
-        ?: list.firstOrNull { user.depot.isNotBlank() && it.name.equals(user.depot, ignoreCase = true) }
+      assigned
         ?: list.firstOrNull { it.isDefault }
         ?: list.first()
     }
@@ -237,6 +301,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           damageRepackings = if (switched) emptyList() else st.damageRepackings,
           dccApplications = if (switched) emptyList() else st.dccApplications,
           doctorHonorariums = if (switched) emptyList() else st.doctorHonorariums,
+          attConfig = if (switched) AttConfig() else st.attConfig,
+          attStaff = if (switched) emptyList() else st.attStaff,
+          attUserImages = if (switched) emptyMap() else st.attUserImages,
+          attHolidays = if (switched) emptyList() else st.attHolidays,
+          attSignatures = if (switched) emptyMap() else st.attSignatures,
+          attByDate = if (switched) emptyMap() else st.attByDate,
+          dmgProducts = if (switched) emptyList() else st.dmgProducts,
+          dmgReasons = if (switched) emptyList() else st.dmgReasons,
+          dmgRefR = if (switched) 0 else st.dmgRefR,
+          dmgRefD = if (switched) 0 else st.dmgRefD,
+          dmgHistory = if (switched) emptyList() else st.dmgHistory,
+          dmgSignatures = if (switched) DmgSignatures() else st.dmgSignatures,
+          dccForms = if (switched) emptyList() else st.dccForms,
+          dccApplicants = if (switched) emptyList() else st.dccApplicants,
+          dccAmList = if (switched) emptyList() else st.dccAmList,
+          dccRsmList = if (switched) emptyList() else st.dccRsmList,
+          dccUsers = if (switched) emptyList() else st.dccUsers,
+          honDoctors = if (switched) emptyList() else st.honDoctors,
+          honMpos = if (switched) emptyList() else st.honMpos,
+          honPayOrders = if (switched) emptyList() else st.honPayOrders,
+          honMpoSalesByMonth = if (switched) emptyMap() else st.honMpoSalesByMonth,
+          honSalesWiseByMonth = if (switched) emptyMap() else st.honSalesWiseByMonth,
+          honHoldupsByMonth = if (switched) emptyMap() else st.honHoldupsByMonth,
+          honAreas = if (switched) emptyList() else st.honAreas,
+          honSettings = if (switched) HonSettings() else st.honSettings,
           editingBill = if (switched) null else st.editingBill,
           prefillIou = if (switched) null else st.prefillIou,
           editingIou = if (switched) null else st.editingIou,
@@ -275,8 +364,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val cleanRes = repo.fetchCleaningBills()
     val dinnerRes = repo.fetchDinnerBills()
     val hsabRes = repo.fetchHsabBills()
-    val anyOk = billsRes.isSuccess || iousRes.isSuccess || lunchRes.isSuccess
+    val attModRes = repo.fetchAttModuleData()
+    val dmgModRes = repo.fetchDmgModuleData()
+    val dccModRes = repo.fetchDccModuleData()
+    val honModRes = repo.fetchHonModuleData()
+    val anyOk = billsRes.isSuccess || iousRes.isSuccess || lunchRes.isSuccess || attModRes.isSuccess
     _uiState.update { st ->
+      val attSnap = attModRes.getOrNull()
+      val dmgSnap = dmgModRes.getOrNull()
+      val dccSnap = dccModRes.getOrNull()
+      val honSnap = honModRes.getOrNull()
       st.copy(
         syncState = if (anyOk) SyncState.SYNCED else SyncState.OFFLINE,
         bills = billsRes.getOrDefault(st.bills),
@@ -286,6 +383,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cleaningBills = cleanRes.getOrDefault(st.cleaningBills),
         dinnerBills = dinnerRes.getOrDefault(st.dinnerBills),
         hsabBills = hsabRes.getOrDefault(st.hsabBills),
+        attConfig = attSnap?.config ?: st.attConfig,
+        attStaff = attSnap?.staff ?: st.attStaff,
+        attUserImages = attSnap?.userImages ?: st.attUserImages,
+        attHolidays = attSnap?.holidays ?: st.attHolidays,
+        attSignatures = attSnap?.signatures ?: st.attSignatures,
+        attByDate = attSnap?.attByDate ?: st.attByDate,
+        dmgProducts = dmgSnap?.products ?: st.dmgProducts,
+        dmgReasons = dmgSnap?.reasons ?: st.dmgReasons,
+        dmgRefR = dmgSnap?.refR ?: st.dmgRefR,
+        dmgRefD = dmgSnap?.refD ?: st.dmgRefD,
+        dmgHistory = dmgSnap?.history ?: st.dmgHistory,
+        dmgSignatures = dmgSnap?.signatures ?: st.dmgSignatures,
+        dccForms = dccSnap?.forms ?: st.dccForms,
+        dccApplicants = dccSnap?.applicants ?: st.dccApplicants,
+        dccAmList = dccSnap?.amList ?: st.dccAmList,
+        dccRsmList = dccSnap?.rsmList ?: st.dccRsmList,
+        dccUsers = dccSnap?.users ?: st.dccUsers,
+        honDoctors = honSnap?.doctors ?: st.honDoctors,
+        honMpos = honSnap?.mpos ?: st.honMpos,
+        honPayOrders = honSnap?.payOrders ?: st.honPayOrders,
+        honMpoSalesByMonth = honSnap?.mpoSalesByMonth ?: st.honMpoSalesByMonth,
+        honSalesWiseByMonth = honSnap?.salesWiseByMonth ?: st.honSalesWiseByMonth,
+        honHoldupsByMonth = honSnap?.holdupsByMonth ?: st.honHoldupsByMonth,
+        honAreas = honSnap?.areas ?: st.honAreas,
+        honSettings = honSnap?.settings ?: st.honSettings,
       )
     }
   }
@@ -318,14 +440,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       val dmgRes = repo.fetchDamageRepackings()
       val dccRes = repo.fetchDccApplications()
       val honRes = repo.fetchDoctorHonorariums()
+      val attModRes = repo.fetchAttModuleData()
+      val dmgModRes = repo.fetchDmgModuleData()
+      val dccModRes = repo.fetchDccModuleData()
+      val honModRes = repo.fetchHonModuleData()
       val filterDepot = (depotsRes.getOrDefault(_uiState.value.depots))
         .firstOrNull { it.id == _uiState.value.selectedDepotFilterId }
         ?: _uiState.value.activeDepot
       val depotUsersRes = repo.fetchUsersForDepot(filterDepot)
-      val anyOk = billsRes.isSuccess || iousRes.isSuccess || usersRes.isSuccess || lunchRes.isSuccess || depotsRes.isSuccess || attRes.isSuccess
+      val anyOk = billsRes.isSuccess || iousRes.isSuccess || usersRes.isSuccess || lunchRes.isSuccess || depotsRes.isSuccess || attModRes.isSuccess
       _uiState.update { st ->
         val updatedDepots = depotsRes.getOrDefault(st.depots)
         val refreshedActive = updatedDepots.firstOrNull { it.id == st.activeDepot.id } ?: st.activeDepot
+        val attSnap = attModRes.getOrNull()
+        val dmgSnap = dmgModRes.getOrNull()
+        val dccSnap = dccModRes.getOrNull()
+        val honSnap = honModRes.getOrNull()
         st.copy(
           syncState = if (anyOk) SyncState.SYNCED else SyncState.OFFLINE,
           depots = updatedDepots,
@@ -354,6 +484,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           damageRepackings = dmgRes.getOrDefault(st.damageRepackings),
           dccApplications = dccRes.getOrDefault(st.dccApplications),
           doctorHonorariums = honRes.getOrDefault(st.doctorHonorariums),
+          attConfig = attSnap?.config ?: st.attConfig,
+          attStaff = attSnap?.staff ?: st.attStaff,
+          attUserImages = attSnap?.userImages ?: st.attUserImages,
+          attHolidays = attSnap?.holidays ?: st.attHolidays,
+          attSignatures = attSnap?.signatures ?: st.attSignatures,
+          attByDate = attSnap?.attByDate ?: st.attByDate,
+          dmgProducts = dmgSnap?.products ?: st.dmgProducts,
+          dmgReasons = dmgSnap?.reasons ?: st.dmgReasons,
+          dmgRefR = dmgSnap?.refR ?: st.dmgRefR,
+          dmgRefD = dmgSnap?.refD ?: st.dmgRefD,
+          dmgHistory = dmgSnap?.history ?: st.dmgHistory,
+          dmgSignatures = dmgSnap?.signatures ?: st.dmgSignatures,
+          dccForms = dccSnap?.forms ?: st.dccForms,
+          dccApplicants = dccSnap?.applicants ?: st.dccApplicants,
+          dccAmList = dccSnap?.amList ?: st.dccAmList,
+          dccRsmList = dccSnap?.rsmList ?: st.dccRsmList,
+          dccUsers = dccSnap?.users ?: st.dccUsers,
+          honDoctors = honSnap?.doctors ?: st.honDoctors,
+          honMpos = honSnap?.mpos ?: st.honMpos,
+          honPayOrders = honSnap?.payOrders ?: st.honPayOrders,
+          honMpoSalesByMonth = honSnap?.mpoSalesByMonth ?: st.honMpoSalesByMonth,
+          honSalesWiseByMonth = honSnap?.salesWiseByMonth ?: st.honSalesWiseByMonth,
+          honHoldupsByMonth = honSnap?.holdupsByMonth ?: st.honHoldupsByMonth,
+          honAreas = honSnap?.areas ?: st.honAreas,
+          honSettings = honSnap?.settings ?: st.honSettings,
         )
       }
     }
@@ -461,8 +616,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun selectActiveDepot(depot: DepotConfig) {
     val cur = _uiState.value.currentUser ?: return
-    if (cur.role != UserRole.SYSTEMADMIN) {
-      notifyErr(SecurityException("Only System Admin can switch depots"))
+    if (!isAdminOrSys(cur.role)) {
+      notifyErr(SecurityException("Only System Admin or DIC can switch depots"))
       return
     }
     viewModelScope.launch {
@@ -497,6 +652,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           damageRepackings = emptyList(),
           dccApplications = emptyList(),
           doctorHonorariums = emptyList(),
+          attConfig = AttConfig(),
+          attStaff = emptyList(),
+          attUserImages = emptyMap(),
+          attHolidays = emptyList(),
+          attSignatures = emptyMap(),
+          attByDate = emptyMap(),
+          dmgProducts = emptyList(),
+          dmgReasons = emptyList(),
+          dmgRefR = 0,
+          dmgRefD = 0,
+          dmgHistory = emptyList(),
+          dmgSignatures = DmgSignatures(),
+          dccForms = emptyList(),
+          dccApplicants = emptyList(),
+          dccAmList = emptyList(),
+          dccRsmList = emptyList(),
+          dccUsers = emptyList(),
+          honDoctors = emptyList(),
+          honMpos = emptyList(),
+          honPayOrders = emptyList(),
+          honMpoSalesByMonth = emptyMap(),
+          honSalesWiseByMonth = emptyMap(),
+          honHoldupsByMonth = emptyMap(),
+          honAreas = emptyList(),
+          honSettings = HonSettings(),
           editingBill = null,
           prefillIou = null,
           editingIou = null,
@@ -513,10 +693,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun saveDepot(depot: DepotConfig, isEditing: Boolean) {
+  fun saveDepot(depot: DepotConfig, isEditing: Boolean, activateAfter: Boolean = false) {
     val cur = _uiState.value.currentUser ?: return
-    if (cur.role != UserRole.SYSTEMADMIN) {
-      notifyErr(SecurityException("Only System Admin can manage depot databases"))
+    if (!isAdminOrSys(cur.role)) {
+      notifyErr(SecurityException("Only System Admin or DIC can manage depot databases"))
       return
     }
     viewModelScope.launch {
@@ -526,18 +706,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val saved = res.getOrThrow()
         val updatedDepots = repo.fetchDepots().getOrDefault(_uiState.value.depots)
         val wasActive = _uiState.value.activeDepot.id == saved.id
-        if (wasActive) {
-          repo.setActiveDatabase(saved)
-        }
+        val shouldActivate = activateAfter || wasActive
         _uiState.update { st ->
           st.copy(
             isBusy = false,
             depots = updatedDepots,
-            activeDepot = if (wasActive) saved else st.activeDepot,
-            message = if (isEditing) "Depot \"${saved.name}\" updated" else "Depot \"${saved.name}\" added",
+            activeDepot = if (shouldActivate) saved else st.activeDepot,
+            message = if (isEditing) "Depot \"${saved.name}\" updated & auto-routed" else "Depot \"${saved.name}\" added & ready",
           )
         }
-        if (wasActive) refreshAll()
+        if (shouldActivate) {
+          if (activateAfter && !wasActive) {
+            selectActiveDepot(saved)
+          } else {
+            repo.setActiveDatabase(saved)
+            refreshAll()
+          }
+        }
       } else {
         notifyErr(res.exceptionOrNull(), "Failed to save depot")
       }
@@ -546,8 +731,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun deleteDepot(depot: DepotConfig) {
     val cur = _uiState.value.currentUser ?: return
-    if (cur.role != UserRole.SYSTEMADMIN) {
-      notifyErr(SecurityException("Only System Admin can delete depot databases"))
+    if (!isAdminOrSys(cur.role)) {
+      notifyErr(SecurityException("Only System Admin or DIC can delete depot databases"))
       return
     }
     viewModelScope.launch {
@@ -592,7 +777,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun setDepotUserFilter(depotId: String) {
     val cur = _uiState.value.currentUser ?: return
-    val allowedId = if (cur.role == UserRole.SYSTEMADMIN) depotId else _uiState.value.activeDepot.id
+    val allowedId = if (isAdminOrSys(cur.role)) depotId else _uiState.value.activeDepot.id
     val depot = _uiState.value.depots.firstOrNull { it.id == allowedId } ?: _uiState.value.activeDepot
     _uiState.update { it.copy(selectedDepotFilterId = depot.id, depotUsers = emptyList()) }
     loadUsersForDepot(depot)
@@ -622,7 +807,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     photoUrl: String,
   ) {
     val cur = _uiState.value.currentUser ?: return
-    val targetDepot = if (cur.role == UserRole.SYSTEMADMIN) depot else _uiState.value.activeDepot
+    val targetDepot = if (isAdminOrSys(cur.role)) depot else _uiState.value.activeDepot
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true) }
       val res = repo.saveUserForDepot(targetDepot, existingKey, userId, name, phone, username, email, password, role, photoUrl)
@@ -636,7 +821,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun toggleUserActiveForDepot(depot: DepotConfig, user: AppUser) {
     val cur = _uiState.value.currentUser ?: return
-    val targetDepot = if (cur.role == UserRole.SYSTEMADMIN) depot else _uiState.value.activeDepot
+    val targetDepot = if (isAdminOrSys(cur.role)) depot else _uiState.value.activeDepot
     viewModelScope.launch {
       val res = repo.toggleUserActiveForDepot(targetDepot, user.key, !user.isActive)
       if (res.isSuccess) {
@@ -649,7 +834,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun deleteUserForDepot(depot: DepotConfig, user: AppUser) {
     val cur = _uiState.value.currentUser ?: return
-    val targetDepot = if (cur.role == UserRole.SYSTEMADMIN) depot else _uiState.value.activeDepot
+    val targetDepot = if (isAdminOrSys(cur.role)) depot else _uiState.value.activeDepot
     viewModelScope.launch {
       val res = repo.deleteUserForDepot(targetDepot, user.key)
       if (res.isSuccess) {
@@ -819,7 +1004,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val user = _uiState.value.currentUser ?: return
     viewModelScope.launch {
       _uiState.update { it.copy(isBusy = true) }
-      val res = repo.saveDeduction(bill, updatedExpenses, remarks, user.name, user.role == UserRole.SUPERADMIN || user.role == UserRole.SYSTEMADMIN)
+      val res = repo.saveDeduction(
+        bill,
+        updatedExpenses,
+        remarks,
+        user.name,
+        user.role == UserRole.SUPERADMIN || (isAdminOrSys(user.role) && bill.status == "orange"),
+      )
       if (res.isSuccess) {
         notifyOk("Checking & deduction saved")
         refreshAll()
@@ -1157,8 +1348,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun toggleDepotBillCheck(b: DepotBillItem) {
     val cur = _uiState.value.currentUser ?: return
-    if (cur.role != UserRole.SUPERADMIN && cur.role != UserRole.SYSTEMADMIN) {
-      notifyErr(SecurityException("Only RSM or System Admin can re-check bills"))
+    if (cur.role != UserRole.SUPERADMIN && !isAdminOrSys(cur.role)) {
+      notifyErr(SecurityException("Only RSM, DIC, or System Admin can re-check bills"))
       return
     }
     viewModelScope.launch {
@@ -1325,6 +1516,345 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       val res = repo.deleteDoctorHonorarium(id)
       if (res.isSuccess) { notifyOk("Honorarium deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  // ---- UPGRADED MODULE 1: ATTENDANCE & PAYROLL ACTIONS ----
+
+  fun saveAttDayRecord(rec: AttDayRecord) {
+    val cur = _uiState.value.currentUser ?: return
+    val stamped = rec.copy(submittedBy = rec.submittedBy.ifBlank { cur.name })
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveAttRecord(stamped)
+      if (res.isSuccess) { notifyOk("Attendance saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveAttBulkDay(date: String, records: List<AttDayRecord>) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveAttBulkDay(date, records)
+      if (res.isSuccess) { notifyOk("Bulk attendance saved (${records.size})"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveAttMonthlyGrid(records: List<AttDayRecord>) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      var ok = 0
+      records.forEach { if (repo.saveAttRecord(it).isSuccess) ok++ }
+      notifyOk("Saved $ok day cell(s)")
+      refreshAll()
+    }
+  }
+
+  fun approveAttDayRecord(date: String, uid: String, approve: Boolean) {
+    viewModelScope.launch {
+      val res = repo.approveAttRecord(date, uid, approve)
+      if (res.isSuccess) { notifyOk(if (approve) "Attendance approved" else "Attendance rejected"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteAttDayRecord(date: String, uid: String) {
+    viewModelScope.launch {
+      val res = repo.deleteAttRecord(date, uid)
+      if (res.isSuccess) { notifyOk("Record deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveAttStaff(staff: AttStaffUser, imageDataUrl: String? = null) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveAttStaff(staff, imageDataUrl)
+      if (res.isSuccess) { notifyOk("Staff profile saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun toggleAttStaffActive(staff: AttStaffUser) {
+    viewModelScope.launch {
+      val res = repo.toggleAttStaffActive(staff)
+      if (res.isSuccess) { notifyOk(if (staff.active) "${staff.name} deactivated" else "${staff.name} activated"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteAttStaff(uid: String) {
+    viewModelScope.launch {
+      val res = repo.deleteAttStaff(uid)
+      if (res.isSuccess) { notifyOk("Staff deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun importAttStaffFromDepot() {
+    val st = _uiState.value
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.importAttStaffFromDepotUsers(st.users, st.attStaff, st.activeDepot.name)
+      if (res.isSuccess) { notifyOk("Imported ${res.getOrDefault(0)} staff"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveAttHoliday(date: String, name: String) {
+    viewModelScope.launch {
+      val res = repo.saveAttHoliday(date, name)
+      if (res.isSuccess) { notifyOk("Holiday saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteAttHoliday(date: String) {
+    viewModelScope.launch {
+      val res = repo.deleteAttHoliday(date)
+      if (res.isSuccess) { notifyOk("Holiday removed"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveAttConfig(cfg: AttConfig) {
+    viewModelScope.launch {
+      val res = repo.saveAttConfig(cfg)
+      if (res.isSuccess) { notifyOk("Attendance time settings saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveAttSignature(key: String, dataUrl: String) {
+    viewModelScope.launch {
+      val res = repo.saveAttSignature(key, dataUrl)
+      if (res.isSuccess) { notifyOk(if (dataUrl.isBlank()) "Signature cleared" else "Signature saved"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  // ---- UPGRADED MODULE 2: DAMAGE & REPACKING ACTIONS ----
+
+  fun saveDmgChallan(challan: DmgChallan, nextCounter: Int) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveDmgChallan(challan, nextCounter)
+      if (res.isSuccess) { notifyOk("Challan ${challan.ref} saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteDmgChallan(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteDmgChallan(id)
+      if (res.isSuccess) { notifyOk("Challan deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveDmgProduct(p: DmgProduct) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveDmgProduct(p)
+      if (res.isSuccess) { notifyOk("Product saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun importDmgProductsCsv(csvText: String) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.importDmgProductsCsv(csvText)
+      if (res.isSuccess) { notifyOk("Imported ${res.getOrDefault(0)} products"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteDmgProduct(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteDmgProduct(id)
+      if (res.isSuccess) { notifyOk("Product deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveDmgReason(name: String, type: String) {
+    viewModelScope.launch {
+      val res = repo.saveDmgReason(name, type)
+      if (res.isSuccess) { notifyOk("Reason added"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteDmgReason(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteDmgReason(id)
+      if (res.isSuccess) { notifyOk("Reason deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveDmgSignature(key: String, dataUrl: String) {
+    viewModelScope.launch {
+      val res = repo.saveDmgSignature(key, dataUrl)
+      if (res.isSuccess) { notifyOk(if (dataUrl.isBlank()) "Signature cleared" else "Signature saved"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  // ---- UPGRADED MODULE 3: DCC APPLICATION ACTIONS ----
+
+  fun saveDccForm(form: DccForm) {
+    val cur = _uiState.value.currentUser ?: return
+    val stamped = form.copy(createdBy = form.createdBy.ifBlank { cur.name })
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveDccForm(stamped)
+      if (res.isSuccess) { notifyOk("DCC Form ${stamped.formNumber} saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun transitionDccForm(key: String, nextStatus: String, remarks: String) {
+    viewModelScope.launch {
+      val res = repo.transitionDccForm(key, nextStatus, remarks)
+      if (res.isSuccess) { notifyOk("Status updated: $nextStatus"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteDccForm(key: String) {
+    viewModelScope.launch {
+      val res = repo.deleteDccForm(key)
+      if (res.isSuccess) { notifyOk("DCC Form deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveDccApplicant(a: DccApplicant) {
+    viewModelScope.launch {
+      val res = repo.saveDccApplicant(a)
+      if (res.isSuccess) { notifyOk("Applicant saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveDccMgmtPerson(node: String, p: DccMgmtPerson) {
+    viewModelScope.launch {
+      val res = repo.saveDccMgmtPerson(node, p)
+      if (res.isSuccess) { notifyOk("Management profile saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveDccUserAccount(u: DccUserAccount) {
+    viewModelScope.launch {
+      val res = repo.saveDccUserAccount(u)
+      if (res.isSuccess) { notifyOk("DCC user saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteDccMasterItem(path: String) {
+    viewModelScope.launch {
+      val res = repo.deleteDccMasterItem(path)
+      if (res.isSuccess) { notifyOk("Entry deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  // ---- UPGRADED MODULE 4: DOCTOR HONORARIUM ACTIONS ----
+
+  fun saveHonPayOrder(po: HonPayOrder) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveHonPayOrder(po)
+      if (res.isSuccess) { notifyOk("Pay Order saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun quickSaveHonPoNo(id: String, poNo: String) {
+    viewModelScope.launch {
+      val res = repo.quickSaveHonPoNo(id, poNo)
+      if (res.isSuccess) { notifyOk("PO Number updated"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun toggleCancelHonPo(id: String, isCancelled: Boolean) {
+    viewModelScope.launch {
+      val res = repo.toggleCancelHonPo(id, isCancelled)
+      if (res.isSuccess) { notifyOk(if (isCancelled) "PO Cancelled" else "PO Restored"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteHonPayOrder(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteHonPayOrder(id)
+      if (res.isSuccess) { notifyOk("Pay Order deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveHonMpoSale(ym: String, entry: HonSalesEntry) {
+    viewModelScope.launch {
+      val res = repo.saveHonMpoSale(ym, entry)
+      if (res.isSuccess) { notifyOk("MPO sales saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveHonSalesAlloc(ym: String, mpoId: String, docId: String, alloc: HonSalesAlloc) {
+    viewModelScope.launch {
+      val res = repo.saveHonSalesAlloc(ym, mpoId, docId, alloc)
+      if (res.isSuccess) { notifyOk("Allocation saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun autoDistributeHonMonth(ym: String) {
+    val st = _uiState.value
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val salesMap = st.honMpoSalesByMonth[ym].orEmpty()
+      val res = repo.autoDistributeHonMonth(ym, st.honDoctors, st.honMpos, salesMap, st.honSettings.qualifiedCurrentMonth)
+      if (res.isSuccess) { notifyOk("Auto-distributed to ${res.getOrDefault(0)} doctor(s)"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun toggleHonHold(ym: String, docId: String, hold: Boolean) {
+    viewModelScope.launch {
+      val res = repo.toggleHonHold(ym, docId, hold)
+      if (res.isSuccess) { notifyOk(if (hold) "Put on Hold" else "Hold released"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveHonDoctor(doc: HonDoctor, prevAssignedMpoId: String) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveHonDoctor(doc, prevAssignedMpoId)
+      if (res.isSuccess) { notifyOk("Doctor saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteHonDoctor(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteHonDoctor(id)
+      if (res.isSuccess) { notifyOk("Doctor deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveHonMpo(mpo: HonMpo) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isBusy = true) }
+      val res = repo.saveHonMpo(mpo)
+      if (res.isSuccess) { notifyOk("MPO saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun deleteHonMpo(id: String) {
+    viewModelScope.launch {
+      val res = repo.deleteHonMpo(id)
+      if (res.isSuccess) { notifyOk("MPO deleted"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveHonSettings(settings: HonSettings) {
+    viewModelScope.launch {
+      val res = repo.saveHonSettings(settings)
+      if (res.isSuccess) { notifyOk("Honorarium settings saved"); refreshAll() } else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveHonSignature(key: String, dataUrl: String) {
+    viewModelScope.launch {
+      val res = repo.saveHonSignature(key, dataUrl)
+      if (res.isSuccess) { notifyOk(if (dataUrl.isBlank()) "Signature cleared" else "Signature saved"); refreshAll() }
+      else notifyErr(res.exceptionOrNull())
+    }
+  }
+
+  fun saveHonAreas(areas: List<String>) {
+    viewModelScope.launch {
+      val res = repo.saveHonAreas(areas)
+      if (res.isSuccess) { notifyOk("Areas updated"); refreshAll() } else notifyErr(res.exceptionOrNull())
     }
   }
 

@@ -747,6 +747,10 @@
       apiKey: FIREBASE_CONFIG.apiKey,
       authDomain: FIREBASE_CONFIG.authDomain,
       databaseUrl: MASTER_RTDB_URL,
+      attendanceDbUrl: '',
+      damageDbUrl: '',
+      dccDbUrl: '',
+      honorariumDbUrl: '',
       projectId: FIREBASE_CONFIG.projectId,
       storageBucket: FIREBASE_CONFIG.storageBucket,
       messagingSenderId: FIREBASE_CONFIG.messagingSenderId,
@@ -834,10 +838,11 @@
       editingDepotId: null,
       depotTestMsg: '',
       depotTestOk: null,
+      depotImportTarget: 'main',
       depotUserFilterId: DEFAULT_DEPOT_ID,
       depotUsersMap: {},
       editingDepotUserKey: null,
-      // AccuDesk Dashboard & 5 new modules
+      // AccuDesk Dashboard & upgraded operational modules
       attendanceRecords: [],
       transportBills: [],
       damageRepackings: [],
@@ -850,6 +855,11 @@
       editingDamage: null,
       editingDcc: null,
       editingHonorarium: null,
+      // Full 4-module real-time RTDB caches
+      attMod: { subTab: 'overview', config: { startTime: '08:30', lateTime: '09:10', endTime: '19:00', checkoutUnlockTime: '19:00' }, users: {}, userImages: {}, holidays: {}, signatures: {}, monthAtt: {}, loadedMonth: '' },
+      dmgMod: { subTab: 'dashboard', entryType: 'repacking', products: [], reasons: [], history: [], refR: 0, refD: 0, signatures: {}, sessR: [], sessD: [], editingProdId: null, editingReasonId: null, expandedKey: null },
+      dccMod: { subTab: 'dashboard', forms: [], applicants: {}, amList: {}, rsmList: {}, dccUsers: {}, editingKey: null, viewMode: false, pendingAction: null, form: null },
+      honMod: { subTab: 'dashboard', doctors: {}, mpos: {}, honorarium: {}, mpoSales: {}, salesWise: {}, holdups: {}, areas: [], settings: { defaultType: 'IBBL', commissionSlabs: [{ type: 'IBBL', amount: 0, commission: 15, vat: 2.25 }], qualifiedSales: { currentMonth: 70000, nextMonth: 80000 }, signatures: {} }, editingDocId: null, editingMpoId: null, editingPoId: null },
     };
 
     // ---- Security & Formatting Helpers ----
@@ -897,6 +907,60 @@
     function safeJsonUrl(path) {
       return safeJsonUrlAt(RTDB_URL, path);
     }
+    function getDbForUrl(rawUrl, keyHint = '') {
+      const url = normalizeDbUrl(rawUrl || RTDB_URL || MASTER_RTDB_URL);
+      if (!url || url === MASTER_RTDB_URL) return masterDb;
+      if (url === normalizeDbUrl(RTDB_URL) && db) return db;
+      if (!isValidRtdbUrl(url)) return null;
+      if (typeof firebase === 'undefined' || !firebase.initializeApp) return null;
+      const appName = 'rtdb_' + sanitizeKey(keyHint || url);
+      if (secondaryDepotApps[appName] && secondaryDepotApps[appName].url === url) {
+        return secondaryDepotApps[appName].db;
+      }
+      try {
+        const depot = getActiveDepot();
+        const cfg = {
+          apiKey: depot?.apiKey || FIREBASE_CONFIG.apiKey,
+          authDomain: depot?.authDomain || FIREBASE_CONFIG.authDomain,
+          databaseURL: url,
+          projectId: depot?.projectId || FIREBASE_CONFIG.projectId,
+        };
+        const app = firebase.initializeApp(cfg, appName + '_' + Math.random().toString(36).slice(2, 6));
+        const sdb = firebase.database(app);
+        secondaryDepotApps[appName] = { url, sig: url, app, db: sdb };
+        return sdb;
+      } catch {
+        return secondaryDepotApps[appName]?.db || null;
+      }
+    }
+    function getModuleDbUrl(mod, depot = getActiveDepot()) {
+      const fieldMap = {
+        attendance: 'attendanceDbUrl',
+        damage: 'damageDbUrl',
+        dcc: 'dccDbUrl',
+        honorarium: 'honorariumDbUrl',
+      };
+      const field = fieldMap[mod];
+      const overrideUrl = field ? normalizeDbUrl(depot?.[field] || '') : '';
+      if (overrideUrl && isValidRtdbUrl(overrideUrl)) return overrideUrl;
+      return normalizeDbUrl(depot?.databaseUrl || RTDB_URL || MASTER_RTDB_URL);
+    }
+    async function modGet(mod, path, ms = 9000) {
+      return rtdbGetAt(getModuleDbUrl(mod), path, ms);
+    }
+    async function modSet(mod, path, val) {
+      return rtdbSetAt(getModuleDbUrl(mod), path, val);
+    }
+    async function modUpdate(mod, path, patch) {
+      return rtdbUpdateAt(getModuleDbUrl(mod), path, patch);
+    }
+    async function modPush(mod, path, val) {
+      const res = await fetchWriteJsonAt(getModuleDbUrl(mod), path, 'POST', val);
+      return (res && res.name) ? res.name : newId('REC');
+    }
+    async function modRemove(mod, path) {
+      return rtdbRemoveAt(getModuleDbUrl(mod), path);
+    }
     function getDbForDepot(depot) {
       const url = normalizeDbUrl(depot?.databaseUrl || MASTER_RTDB_URL);
       if (!url || url === MASTER_RTDB_URL) return masterDb;
@@ -933,18 +997,24 @@
     function isDefaultDepot(depot) {
       return Boolean(depot && (depot.isDefault || depot.id === DEFAULT_DEPOT_ID));
     }
+    function isAdminOrSys(u = state.currentUser) {
+      const r = u?.role;
+      return r === 'admin' || r === 'systemadmin';
+    }
     function resolveDepotForUser(u, depots) {
       const list = Array.isArray(depots) && depots.length ? depots : [DEFAULT_DEPOT];
-      if (u && u.role === 'systemadmin') {
+      const uDepotId = String(u?.depotId || '').trim().toLowerCase();
+      const uDepotName = String(u?.depot || '').trim().toLowerCase();
+      if (isAdminOrSys(u)) {
         let savedId = '';
         try { savedId = localStorage.getItem('monico_active_depot_id') || ''; } catch {}
-        return list.find(d => d.id === savedId && d.isActive !== false)
+        return (savedId && list.find(d => d.id === savedId && d.isActive !== false))
+          || list.find(d => uDepotId && String(d.id || '').toLowerCase() === uDepotId && d.isActive !== false)
+          || list.find(d => uDepotName && String(d.name || '').toLowerCase() === uDepotName && d.isActive !== false)
           || list.find(d => d.isDefault)
           || list[0]
           || DEFAULT_DEPOT;
       }
-      const uDepotId = String(u?.depotId || '').trim().toLowerCase();
-      const uDepotName = String(u?.depot || '').trim().toLowerCase();
       return list.find(d => uDepotId && String(d.id || '').toLowerCase() === uDepotId)
         || list.find(d => uDepotName && String(d.name || '').toLowerCase() === uDepotName)
         || list.find(d => d.isDefault)
@@ -996,6 +1066,10 @@
       state.editingDamage = null;
       state.editingDcc = null;
       state.editingHonorarium = null;
+      state.attMod = { subTab: 'overview', config: { startTime: '08:30', lateTime: '09:10', endTime: '19:00', checkoutUnlockTime: '19:00' }, users: {}, userImages: {}, holidays: {}, signatures: {}, monthAtt: {}, loadedMonth: '' };
+      state.dmgMod = { subTab: 'dashboard', entryType: 'repacking', products: [], reasons: [], history: [], refR: 0, refD: 0, signatures: {}, sessR: [], sessD: [], editingProdId: null, editingReasonId: null, expandedKey: null };
+      state.dccMod = { subTab: 'dashboard', forms: [], applicants: {}, amList: {}, rsmList: {}, dccUsers: {}, editingKey: null, viewMode: false, pendingAction: null, form: null };
+      state.honMod = { subTab: 'dashboard', doctors: {}, mpos: {}, honorarium: {}, mpoSales: {}, salesWise: {}, holdups: {}, areas: [], settings: { defaultType: 'IBBL', commissionSlabs: [{ type: 'IBBL', amount: 0, commission: 15, vat: 2.25 }], qualifiedSales: { currentMonth: 70000, nextMonth: 80000 }, signatures: {} }, editingDocId: null, editingMpoId: null, editingPoId: null };
       state.deletePreviewResults = null;
       state.approvedPrintIndex = 0;
     }
@@ -1077,6 +1151,10 @@
             apiKey: String(o.apiKey || ''),
             authDomain: String(o.authDomain || ''),
             databaseUrl: url,
+            attendanceDbUrl: normalizeDbUrl(o.attendanceDbUrl || ''),
+            damageDbUrl: normalizeDbUrl(o.damageDbUrl || ''),
+            dccDbUrl: normalizeDbUrl(o.dccDbUrl || ''),
+            honorariumDbUrl: normalizeDbUrl(o.honorariumDbUrl || ''),
             projectId: String(o.projectId || ''),
             storageBucket: String(o.storageBucket || ''),
             messagingSenderId: String(o.messagingSenderId || ''),
@@ -1714,9 +1792,9 @@
       const wrap = document.getElementById('depotSwitchWrap');
       const sel = document.getElementById('depotSwitchSelect');
       if (wrap && sel) {
-        const isSys = u.role === 'systemadmin';
-        wrap.classList.toggle('hidden', !isSys);
-        if (isSys) {
+        const canSwitch = isAdminOrSys(u);
+        wrap.classList.toggle('hidden', !canSwitch);
+        if (canSwitch) {
           sel.innerHTML = state.depots.filter(d => d.isActive !== false).map(d =>
             `<option value="${esc(d.id)}" ${d.id === active.id ? 'selected' : ''}>${esc(d.name)} (${esc(d.code)})</option>`
           ).join('');
@@ -1727,8 +1805,8 @@
     async function switchActiveDepot(depotId, opts = {}) {
       const u = state.currentUser;
       if (!u) return;
-      if (!opts.bypassGuard && u.role !== 'systemadmin') {
-        toast('Only System Admin can switch depots', true);
+      if (!opts.bypassGuard && !isAdminOrSys(u)) {
+        toast('Only System Admin or DIC can switch depots', true);
         return;
       }
       const target = state.depots.find(d => d.id === depotId) || state.depots.find(d => d.isDefault) || DEFAULT_DEPOT;
@@ -1743,7 +1821,7 @@
       state.depotUserFilterId = target.id;
       RTDB_URL = normalizeDbUrl(target.databaseUrl || MASTER_RTDB_URL);
       db = getDbForDepot(target);
-      if (u.role === 'systemadmin') {
+      if (isAdminOrSys(u)) {
         try { localStorage.setItem('monico_active_depot_id', target.id); } catch {}
       }
       syncTopbarDepotUi();
@@ -1907,6 +1985,14 @@
             });
           }
         });
+
+        // Also sync upgraded 4 modules from each depot's auto-routed DB URL
+        await Promise.allSettled([
+          typeof syncAttendanceModule === 'function' ? syncAttendanceModule() : Promise.resolve(),
+          typeof syncDamageModule === 'function' ? syncDamageModule() : Promise.resolve(),
+          typeof syncDccModule === 'function' ? syncDccModule() : Promise.resolve(),
+          typeof syncHonorariumModule === 'function' ? syncHonorariumModule() : Promise.resolve(),
+        ]);
 
         lastSyncAt = Date.now();
         updateSyncPill(true);
@@ -2931,13 +3017,15 @@
       const allDAs = Array.from(new Set(state.bills.map(b => b.daName).filter(Boolean))).sort();
       const filterKey = approvedOnly ? 'approvedFilterDa' : 'historyFilterDa';
       const selectedDa = state[filterKey] || '';
+      const isFullAdmin = isAdminOrSys(state.currentUser);
+      const isSuperOrAdmin = role === 'superadmin' || isFullAdmin;
       let list = state.bills.filter(b => inMonth(getBillDateStr(b), state.globalMonth));
       if (approvedOnly) {
         list = getFilteredApprovedBills();
       } else if (role === 'user') {
         list = list.filter(b => (b.daKey === state.currentUser.key || b.daName === state.currentUser.name) && b.status !== 'green' && b.status !== 'draft');
-      } else if (role === 'admin') {
-        list = list.filter(b => b.status === 'red' && (!selectedDa || b.daName === selectedDa));
+      } else if (isFullAdmin) {
+        list = list.filter(b => (b.status === 'red' || b.status === 'orange') && (!selectedDa || b.daName === selectedDa));
       } else {
         list = list.filter(b => b.status === 'orange' && (!selectedDa || b.daName === selectedDa));
       }
@@ -2976,11 +3064,10 @@
         const payDisplay = ded > 0 ? `<span style="color:#DC2626;text-decoration:line-through;margin-right:4px;">${origAmt.toFixed(2)}</span><span style="color:#059669;font-weight:700;">${payAmt.toFixed(2)}</span>` : payAmt.toFixed(2);
         const stBadge = b.status === 'green' ? '<span class="pill pill-green">APPROVED</span>' : (b.status === 'orange' ? '<span class="pill pill-orange">CHECKED</span>' : '<span class="pill pill-red">PENDING</span>');
         let acts = `<button class="btn btn-primary btn-sm" onclick="printDelivery('${esc(b.id)}')">Print</button>`;
-        const isSuperOrSys = role === 'superadmin' || role === 'systemadmin';
         if (approvedOnly) {
           acts += ` <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button> <button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>`;
-        } else if (role === 'admin') {
-          acts += ` <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button> <button class="btn btn-warn btn-sm" onclick="openCutModal('${esc(b.id)}')">Check / Cut</button> <button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>`;
+        } else if (isFullAdmin) {
+          acts += ` <button class="btn btn-outline btn-sm" onclick="editBill('${esc(b.id)}')">Edit</button> <button class="btn btn-warn btn-sm" onclick="openCutModal('${esc(b.id)}')">${b.status === 'orange' ? 'Inspect / Cut' : 'Check / Cut'}</button> <button class="btn btn-success btn-sm" onclick="approveBill('${esc(b.id)}')">Approve</button> <button class="btn btn-danger btn-sm" onclick="deleteBill('${esc(b.id)}')">Del</button>`;
         } else {
           acts += ` <button class="btn btn-warn btn-sm" onclick="openCutModal('${esc(b.id)}')">Inspect / Cut</button> <button class="btn btn-success btn-sm" onclick="approveBill('${esc(b.id)}')">Approve</button>`;
         }
@@ -2992,18 +3079,17 @@
           <td class="r mono">${sales.toFixed(2)}</td>
           <td class="r mono">${origAmt.toFixed(2)}</td>
           <td class="r mono">${userPct}%</td>
-          ${approvedOnly || isSuperOrSys ? `<td class="r mono">${payDisplay}</td><td class="r mono">${payPct}%</td>` : ''}
+          ${approvedOnly || isSuperOrAdmin ? `<td class="r mono">${payDisplay}</td><td class="r mono">${payPct}%</td>` : ''}
           <td>${stBadge}</td>
           <td class="no-print"><div class="row-actions">${acts}</div></td>
         </tr>`;
       }).join('');
 
-      const isSuperOrSys = role === 'superadmin' || role === 'systemadmin';
-      const colCount = role === 'user' ? 6 : (approvedOnly || isSuperOrSys ? 11 : 9);
+      const colCount = role === 'user' ? 6 : (approvedOnly || isSuperOrAdmin ? 11 : 9);
       const footHtml = list.length ? (
         role === 'user'
           ? `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hOrig.toFixed(2)}</td><td colspan="2"></td></tr>`
-          : (approvedOnly || isSuperOrSys
+          : (approvedOnly || isSuperOrAdmin
             ? `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hIou.toFixed(2)}</td><td class="r mono">${hSales.toFixed(2)}</td><td class="r mono">${hOrig.toFixed(2)}</td><td></td><td class="r mono">${hPay.toFixed(2)}</td><td colspan="3"></td></tr>`
             : `<tr><td colspan="3" class="r">TOTAL</td><td class="r mono">${hIou.toFixed(2)}</td><td class="r mono">${hSales.toFixed(2)}</td><td class="r mono">${hOrig.toFixed(2)}</td><td colspan="3"></td></tr>`)
       ) : '';
@@ -3027,7 +3113,7 @@
       <div class="card">
         <div class="toolbar">
           <div>
-            <h3 style="margin:0;">${approvedOnly ? 'Approved Bills History' : (isSuperOrSys ? 'Checked Bills (Approval Queue)' : 'Pending & Checked Bills')} (${list.length})</h3>
+            <h3 style="margin:0;">${approvedOnly ? 'Approved Bills History' : (isFullAdmin ? 'Pending & Checked Bills (Check / Approve)' : 'Checked Bills (Approval Queue)')} (${list.length})</h3>
             ${approvedOnly ? '<small style="color:#059669;">Edit = IOU stays used, deduction editable • Delete = IOU becomes active</small>' : ''}
           </div>
           ${approvedOnly && list.length ? `<div style="display:flex;gap:6px;align-items:center;">
@@ -3040,7 +3126,7 @@
             <th>Date</th><th>DA</th><th>Route</th>
             ${role === 'user'
               ? '<th class="r">Amount</th><th>Status</th><th class="no-print">Action</th>'
-              : `<th class="r">IOU</th><th class="r">TP Sales</th><th class="r">User Bill</th><th class="r">User %</th>${approvedOnly || isSuperOrSys ? '<th class="r">Payable</th><th class="r">Payable %</th>' : ''}<th>Status</th><th class="no-print">Action</th>`}
+              : `<th class="r">IOU</th><th class="r">TP Sales</th><th class="r">User Bill</th><th class="r">User %</th>${approvedOnly || isSuperOrAdmin ? '<th class="r">Payable</th><th class="r">Payable %</th>' : ''}<th>Status</th><th class="no-print">Action</th>`}
           </tr></thead>
           <tbody>${rowsHtml || `<tr><td colspan="${colCount}" class="c" style="color:#64748B;">No records found for ${esc(monthLabel(state.globalMonth))}.</td></tr>`}</tbody>
           ${footHtml ? `<tfoot style="background:#D1FAE5;font-weight:700;">${footHtml}</tfoot>` : ''}
@@ -3114,7 +3200,7 @@
       });
       const remarks = document.getElementById('cutRemarks')?.value || '';
       const patch = { expenses: newExps, originalAmount: origAmt, deduction: totalDed, totalAmount: totalNet, status: 'orange', remarks };
-      if (state.currentUser.role === 'superadmin' || state.currentUser.role === 'systemadmin') patch.recheckedBy = state.currentUser.name;
+      if (state.currentUser.role === 'superadmin' || (isAdminOrSys() && b.status === 'orange')) patch.recheckedBy = state.currentUser.name;
       else patch.checkedBy = state.currentUser.name;
       try {
         await rtdbUpdate(`Bills/${b.year}/${b.month}/${b.daKey}/${b.id}`, patch);
@@ -3254,11 +3340,11 @@
 
     function viewIou() {
       const ed = state.editingIou;
-      const activeUsers = Object.entries(state.users).filter(([, u]) => u && u.isActive !== false && u.role !== 'admin' && u.role !== 'superadmin');
+      const activeUsers = Object.entries(state.users).filter(([, u]) => u && u.isActive !== false && u.role !== 'admin' && u.role !== 'superadmin' && u.role !== 'systemadmin');
       const formUsers = [...activeUsers];
       if (ed && ed.daKey && !formUsers.some(([k]) => k === ed.daKey)) formUsers.push([ed.daKey, { name: (ed.daName || ed.daKey) + ' (Inactive)' }]);
       const daOpts = formUsers.map(([k, u]) => `<option value="${esc(k)}" ${(ed ? ed.daKey === k : false) ? 'selected' : ''}>${esc(u.name)}</option>`).join('');
-      const allFilterUsers = Object.entries(state.users).filter(([, u]) => u && u.role !== 'admin' && u.role !== 'superadmin');
+      const allFilterUsers = Object.entries(state.users).filter(([, u]) => u && u.role !== 'admin' && u.role !== 'superadmin' && u.role !== 'systemadmin');
 
       const curType = ed?.type || 'Delivery';
       const isBillPay = curType === 'Bill Payment' || (ed && ed.extraPayable !== undefined && ed.extraPayable !== null && ed.extraPayable !== '');
@@ -3766,8 +3852,8 @@
       } catch {}
     }
     function selectDepotUserFilter(depotId) {
-      const isSys = state.currentUser?.role === 'systemadmin';
-      const targetId = isSys ? depotId : state.activeDepotId;
+      const canManageDepots = isAdminOrSys();
+      const targetId = canManageDepots ? depotId : state.activeDepotId;
       state.depotUserFilterId = targetId;
       state.depotUsersMap = {};
       state.editingDepotUserKey = null;
@@ -3877,23 +3963,38 @@
       }
       return out;
     }
+    function selectImportTargetDepot(id) {
+      if (!id) {
+        state.editingDepotId = null;
+        render();
+        return;
+      }
+      state.editingDepotId = id;
+      render();
+    }
     function applyImportedFirebaseConfig(rawText) {
       try {
         const cfg = parseFirebaseConfigText(rawText);
+        const target = state.depotImportTarget || 'main';
         const setVal = (id, v) => {
           const el = document.getElementById(id);
           if (el && v) el.value = v;
         };
-        setVal('dsApiKey', cfg.apiKey);
-        setVal('dsAuthDomain', cfg.authDomain);
-        setVal('dsUrl', cfg.databaseUrl);
-        setVal('dsProjectId', cfg.projectId);
-        setVal('dsStorageBucket', cfg.storageBucket);
-        setVal('dsMessagingSenderId', cfg.messagingSenderId);
-        setVal('dsAppId', cfg.appId);
-        setVal('dsMeasurementId', cfg.measurementId);
+        if (target === 'main') {
+          setVal('dsApiKey', cfg.apiKey);
+          setVal('dsAuthDomain', cfg.authDomain);
+          setVal('dsUrl', cfg.databaseUrl);
+          setVal('dsProjectId', cfg.projectId);
+          setVal('dsStorageBucket', cfg.storageBucket);
+          setVal('dsMessagingSenderId', cfg.messagingSenderId);
+          setVal('dsAppId', cfg.appId);
+          setVal('dsMeasurementId', cfg.measurementId);
+        } else {
+          const mapEl = { attendance: 'dsAttDbUrl', damage: 'dsDmgDbUrl', dcc: 'dsDccDbUrl', honorarium: 'dsHonDbUrl' };
+          if (mapEl[target]) setVal(mapEl[target], cfg.databaseUrl);
+        }
         state.depotTestMsg = cfg.databaseUrl
-          ? `Imported from ${cfg.sourceType}`
+          ? `Imported (${target.toUpperCase()}) from ${cfg.sourceType}`
           : `Imported from ${cfg.sourceType}. Please enter Database URL.`;
         state.depotTestOk = Boolean(cfg.databaseUrl);
         toast(state.depotTestMsg, !cfg.databaseUrl);
@@ -3919,9 +4020,9 @@
       const raw = prompt('Paste google-services.json or Firebase config (apiKey, authDomain, databaseURL, projectId, storageBucket, messagingSenderId, appId, measurementId):');
       if (raw && raw.trim()) applyImportedFirebaseConfig(raw);
     }
-    async function saveDepotConfig() {
-      if (state.currentUser?.role !== 'systemadmin') {
-        toast('Only System Admin (KS) can manage depot databases', true);
+    async function saveDepotConfig(activateAfter = false) {
+      if (!isAdminOrSys()) {
+        toast('Only System Admin or DIC can manage depot databases', true);
         return;
       }
       const code = (document.getElementById('dsCode')?.value || '').trim().toUpperCase();
@@ -3930,6 +4031,10 @@
       const apiKey = (document.getElementById('dsApiKey')?.value || '').trim();
       const authDomain = (document.getElementById('dsAuthDomain')?.value || '').trim();
       const rawUrl = (document.getElementById('dsUrl')?.value || '').trim();
+      const attendanceDbUrl = normalizeDbUrl(document.getElementById('dsAttDbUrl')?.value || '');
+      const damageDbUrl = normalizeDbUrl(document.getElementById('dsDmgDbUrl')?.value || '');
+      const dccDbUrl = normalizeDbUrl(document.getElementById('dsDccDbUrl')?.value || '');
+      const honorariumDbUrl = normalizeDbUrl(document.getElementById('dsHonDbUrl')?.value || '');
       const projectId = (document.getElementById('dsProjectId')?.value || '').trim();
       const storageBucket = (document.getElementById('dsStorageBucket')?.value || '').trim();
       const messagingSenderId = (document.getElementById('dsMessagingSenderId')?.value || '').trim();
@@ -3941,6 +4046,12 @@
         toast('Database URL must be https://*.firebasedatabase.app or https://*.firebaseio.com', true);
         return;
       }
+      for (const [lbl, mUrl] of [['Attendance DB', attendanceDbUrl], ['Damage DB', damageDbUrl], ['DCC DB', dccDbUrl], ['Honorarium DB', honorariumDbUrl]]) {
+        if (mUrl && !isValidRtdbUrl(mUrl)) {
+          toast(`${lbl} URL must be https://*.firebasedatabase.app or https://*.firebaseio.com`, true);
+          return;
+        }
+      }
       const editId = state.editingDepotId;
       const existing = editId ? state.depots.find(d => d.id === editId) : null;
       const id = editId || sanitizeKey(name.toLowerCase().replace(/\s+/g, '_')) || newId('depot');
@@ -3949,8 +4060,9 @@
       const now = Date.now();
       const payload = {
         id, code, name, address,
-        apiKey, authDomain, databaseUrl: url, projectId,
-        storageBucket, messagingSenderId, appId, measurementId,
+        apiKey, authDomain, databaseUrl: url,
+        attendanceDbUrl, damageDbUrl, dccDbUrl, honorariumDbUrl,
+        projectId, storageBucket, messagingSenderId, appId, measurementId,
         isDefault: isDef, isActive,
         createdAt: Number(existing?.createdAt || now),
         updatedAt: now,
@@ -3958,24 +4070,24 @@
       try {
         await masterSet('Depots/' + id, payload);
         await fetchDepotsList();
-        const wasActive = state.activeDepotId === id;
+        const shouldActivate = activateAfter || state.activeDepotId === id;
         state.editingDepotId = null;
         state.depotTestMsg = '';
         state.depotTestOk = null;
         syncTopbarDepotUi();
-        if (wasActive) {
+        if (shouldActivate) {
           await switchActiveDepot(id, { silent: true });
         } else {
           render();
         }
-        toast(editId ? `Depot "${name}" updated` : `Depot "${name}" added`);
+        toast(editId ? `Depot "${name}" updated & auto-routed` : `Depot "${name}" added & ready`);
       } catch (e) {
         toast('Failed to save depot: ' + cleanErr(e), true);
       }
     }
     async function deleteDepotConfig(id) {
-      if (state.currentUser?.role !== 'systemadmin') {
-        toast('Only System Admin (KS) can delete depots', true);
+      if (!isAdminOrSys()) {
+        toast('Only System Admin or DIC can delete depots', true);
         return;
       }
       const target = state.depots.find(d => d.id === id);
@@ -4003,8 +4115,8 @@
     }
     function editDepotUser(k) { state.editingDepotUserKey = k; render(); }
     async function saveDepotUser() {
-      const isSys = state.currentUser?.role === 'systemadmin';
-      const targetId = isSys ? state.depotUserFilterId : state.activeDepotId;
+      const canManageDepots = isAdminOrSys();
+      const targetId = canManageDepots ? state.depotUserFilterId : state.activeDepotId;
       const target = state.depots.find(d => d.id === targetId) || getActiveDepot();
       const uid = (document.getElementById('duId')?.value || '').trim();
       const name = (document.getElementById('duName')?.value || '').trim();
@@ -4043,8 +4155,8 @@
     }
     async function toggleDepotUserActive(k, active) {
       if (k === SYSTEM_ADMIN_KEY) return;
-      const isSys = state.currentUser?.role === 'systemadmin';
-      const targetId = isSys ? state.depotUserFilterId : state.activeDepotId;
+      const canManageDepots = isAdminOrSys();
+      const targetId = canManageDepots ? state.depotUserFilterId : state.activeDepotId;
       const target = state.depots.find(d => d.id === targetId) || getActiveDepot();
       try {
         await rtdbUpdateAt(target.databaseUrl, 'Users/' + k, { isActive: active });
@@ -4058,8 +4170,8 @@
     }
     async function deleteDepotUser(k) {
       if (k === SYSTEM_ADMIN_KEY) return;
-      const isSys = state.currentUser?.role === 'systemadmin';
-      const targetId = isSys ? state.depotUserFilterId : state.activeDepotId;
+      const canManageDepots = isAdminOrSys();
+      const targetId = canManageDepots ? state.depotUserFilterId : state.activeDepotId;
       const target = state.depots.find(d => d.id === targetId) || getActiveDepot();
       if (!confirm(`Delete this user from ${target.name} Depot?`)) return;
       try {
@@ -4074,7 +4186,7 @@
       } catch (e) { toast('Delete failed: ' + cleanErr(e), true); }
     }
     function viewDepotSetting() {
-      const isSys = state.currentUser?.role === 'systemadmin';
+      const isSys = isAdminOrSys();
       const activeDep = getActiveDepot();
       const ed = state.editingDepotId ? state.depots.find(d => d.id === state.editingDepotId) : null;
       const selectedDep = isSys
@@ -4084,10 +4196,16 @@
       const eu = ek ? state.depotUsersMap[ek] : null;
       const depotRows = state.depots.map(d => {
         const isCurrent = d.id === activeDep.id;
+        const modBadges = [
+          d.attendanceDbUrl ? '<span class="pill pill-indigo">Att DB</span>' : '',
+          d.damageDbUrl ? '<span class="pill pill-orange">Dmg DB</span>' : '',
+          d.dccDbUrl ? '<span class="pill pill-cyan">DCC DB</span>' : '',
+          d.honorariumDbUrl ? '<span class="pill pill-green">Hon DB</span>' : '',
+        ].filter(Boolean).join(' ');
         return `<tr>
           <td><strong>${esc(d.name)}</strong> (${esc(d.code)})${d.isDefault ? ' <span class="pill pill-indigo">Default</span>' : ''}</td>
           <td>${esc(d.address || '-')}</td>
-          <td class="mono" style="font-size:11.5px;max-width:260px;word-break:break-all;">${esc(d.databaseUrl)}</td>
+          <td class="mono" style="font-size:11.5px;max-width:260px;word-break:break-all;">${esc(d.databaseUrl)}${modBadges ? `<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap;">${modBadges}</div>` : ''}</td>
           <td>${isCurrent ? '<span class="pill pill-green">Active DB</span>' : (d.isActive !== false ? '<span class="pill pill-cyan">Ready</span>' : '<span class="pill pill-red">Disabled</span>')}</td>
           <td><div class="row-actions">
             ${!isCurrent ? `<button class="btn btn-teal btn-sm" onclick="switchActiveDepot('${esc(d.id)}')">Use</button>` : ''}
@@ -4109,11 +4227,30 @@
               ${ed ? `<button class="btn btn-outline btn-sm" onclick="cancelDepotEdit()">Cancel Edit</button>` : ''}
             </div>
           </div>
-          <p style="font-size:12px;color:#64748B;margin-bottom:10px;">Each depot uses its own isolated Firebase project config. Import <strong>google-services.json</strong> or paste Firebase config to auto-fill all fields.</p>
+          <p style="font-size:12px;color:#64748B;margin-bottom:10px;">Select which depot you want to configure, then import <strong>google-services.json</strong> or paste Firebase config. Any database uploaded for a depot is automatically used whenever that depot logs in or is activated.</p>
           <input id="dsGoogleServicesFile" type="file" accept=".json,application/json" style="display:none;" onchange="onGoogleServicesFileSelected(event)" />
-          <div class="row-actions" style="margin-bottom:12px;">
-            <button class="btn btn-teal btn-sm" type="button" onclick="triggerGoogleServicesImport()">Import google-services.json</button>
-            <button class="btn btn-outline btn-sm" type="button" onclick="promptPasteFirebaseConfig()">Paste Firebase Config</button>
+          <div class="grid" style="margin-bottom:10px;padding:10px;background:#F8FAFC;border:1px solid var(--border);border-radius:10px;">
+            <div>
+              <label>Upload For Depot</label>
+              <select onchange="selectImportTargetDepot(this.value)">
+                <option value="" ${!ed ? 'selected' : ''}>+ New Depot Database</option>
+                ${state.depots.map(d => `<option value="${esc(d.id)}" ${ed && ed.id === d.id ? 'selected' : ''}>${esc(d.name)} (${esc(d.code)})</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label>Database Target</label>
+              <select onchange="state.depotImportTarget=this.value;">
+                <option value="main" ${(state.depotImportTarget || 'main') === 'main' ? 'selected' : ''}>Main Depot DB (All Modules)</option>
+                <option value="attendance" ${state.depotImportTarget === 'attendance' ? 'selected' : ''}>Attendance Module DB</option>
+                <option value="damage" ${state.depotImportTarget === 'damage' ? 'selected' : ''}>Damage &amp; Repacking DB</option>
+                <option value="dcc" ${state.depotImportTarget === 'dcc' ? 'selected' : ''}>DCC Application DB</option>
+                <option value="honorarium" ${state.depotImportTarget === 'honorarium' ? 'selected' : ''}>Doctor Honorarium DB</option>
+              </select>
+            </div>
+            <div style="display:flex;align-items:end;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-teal btn-sm" type="button" onclick="triggerGoogleServicesImport()">Import google-services.json</button>
+              <button class="btn btn-outline btn-sm" type="button" onclick="promptPasteFirebaseConfig()">Paste Firebase Config</button>
+            </div>
           </div>
           <div class="grid">
             <div><label>Depot Code *</label><input id="dsCode" value="${esc(ed?.code || '')}" placeholder="DK" style="text-transform:uppercase;" /></div>
@@ -4127,6 +4264,10 @@
             <div><label>messagingSenderId</label><input id="dsMessagingSenderId" value="${esc(ed?.messagingSenderId || '')}" placeholder="123456789012" /></div>
             <div><label>appId</label><input id="dsAppId" value="${esc(ed?.appId || '')}" placeholder="1:123456:web:abcdef" /></div>
             <div><label>measurementId</label><input id="dsMeasurementId" value="${esc(ed?.measurementId || '')}" placeholder="G-XXXXXXXXXX" /></div>
+            <div><label>Attendance DB URL (optional)</label><input id="dsAttDbUrl" value="${esc(ed?.attendanceDbUrl || '')}" placeholder="Auto uses main databaseURL" /></div>
+            <div><label>Damage &amp; Repacking DB URL (optional)</label><input id="dsDmgDbUrl" value="${esc(ed?.damageDbUrl || '')}" placeholder="Auto uses main databaseURL" /></div>
+            <div><label>DCC Application DB URL (optional)</label><input id="dsDccDbUrl" value="${esc(ed?.dccDbUrl || '')}" placeholder="Auto uses main databaseURL" /></div>
+            <div><label>Doctor Honorarium DB URL (optional)</label><input id="dsHonDbUrl" value="${esc(ed?.honorariumDbUrl || '')}" placeholder="Auto uses main databaseURL" /></div>
             <div style="display:flex;align-items:end;padding-bottom:6px;">
               <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
                 <input id="dsActive" type="checkbox" style="width:auto;" ${(ed ? ed.isActive !== false : true) ? 'checked' : ''} ${ed && isDefaultDepot(ed) ? 'disabled' : ''} />
@@ -4136,7 +4277,8 @@
           </div>
           <div class="row-actions">
             <button class="btn btn-outline" onclick="testDepotDbUrl()">Test Connection</button>
-            <button class="btn btn-primary" onclick="saveDepotConfig()">${ed ? 'Update Depot Database' : 'Add Depot Database'}</button>
+            <button class="btn btn-primary" onclick="saveDepotConfig(false)">${ed ? 'Update Depot Database' : 'Add Depot Database'}</button>
+            <button class="btn btn-teal" onclick="saveDepotConfig(true)">Save &amp; Use Now</button>
           </div>
         </div>
         <div class="card">
@@ -4146,7 +4288,7 @@
         <div class="card" style="border-left:4px solid var(--emerald);">
           <div class="toolbar"><h3>Assigned Depot: ${esc(activeDep.name)} (${esc(activeDep.code)})</h3><span class="pill pill-green">Isolated Data</span></div>
           <p style="font-size:13px;color:#475569;">${esc(activeDep.address || 'Depot address not set')}</p>
-          <small style="color:#64748B;">Connected strictly to your assigned depot database. Only System Admin (KS) can add, edit, delete, or switch depot databases.</small>
+          <small style="color:#64748B;">Connected strictly to your assigned depot database. Only System Admin or DIC can add, edit, delete, or switch depot databases.</small>
         </div>`;
 
       const userRows = Object.entries(state.depotUsersMap || {}).filter(([k]) => k !== SYSTEM_ADMIN_KEY).map(([k, u]) => `<tr>
@@ -7040,8 +7182,8 @@
     // =========================================================================
     // MODULE 3: DEPOT BILL / DEPOTSYS (depot_*)
     // =========================================================================
-    function isDepotDic() { return state.currentUser?.role === 'admin' || state.currentUser?.role === 'systemadmin'; }
-    function isDepotRsm() { return state.currentUser?.role === 'superadmin' || state.currentUser?.role === 'systemadmin'; }
+    function isDepotDic() { return isAdminOrSys(); }
+    function isDepotRsm() { return state.currentUser?.role === 'superadmin' || isAdminOrSys(); }
     function depotCatMeta(name) { return state.depotCategories.find(c => c.name === name) || { name, color: '#94a3b8' }; }
     function depotCatAbbr(name) {
       const words = String(name || '').replace(/&/g, '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
@@ -7215,7 +7357,7 @@
       } catch (e) { toast('Delete failed: ' + cleanErr(e), true); }
     }
     async function toggleDepotBillCheck(id, check) {
-      if (!isDepotRsm()) { toast('Only RSM can re-check bills', true); return; }
+      if (!isDepotRsm()) { toast('Only RSM, DIC, or System Admin can re-check bills', true); return; }
       const u = state.currentUser;
       const patch = check
         ? { checked: true, checkedBy: u.key, checkedByName: u.name, checkedAt: new Date().toISOString() }
@@ -8005,22 +8147,45 @@
       const mConv = state.convBills.filter(b => inMonth(b.billDate, ym)).reduce((s, b) => s + Number(b.total || 0), 0);
       const mDepotDeb = state.depotBills.filter(b => (!ym || b.month === ym) && b.type !== 'Credit').reduce((s, b) => s + Number(b.amount || 0), 0);
       const mTransport = state.transportBills.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.total || b.amount || 0), 0);
-      const mHonorarium = state.doctorHonorariums.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.amount || 0), 0);
-      const mDamage = state.damageRepackings.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.repackCost || 0), 0);
-      const totalExpense = mDeliv + mOffice + mConv + mDepotDeb + mTransport + mHonorarium + mDamage;
+      const honPoList = Object.values(state.honMod?.honorarium || {}).filter(p => p && !p.isCancelled && (!ym || !p.month || p.month === ym));
+      const mHonorarium = honPoList.length
+        ? honPoList.reduce((s, p) => s + Number(p.amount || 0), 0)
+        : state.doctorHonorariums.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.amount || 0), 0);
+      const dmgHist = (state.dmgMod?.history || []).filter(h => !ym || !h.createdAt || String(h.createdAt).startsWith(ym));
+      const mDamage = dmgHist.length
+        ? dmgHist.reduce((s, h) => s + (h.entries || []).reduce((x, e) => x + Number(e.qty || 0) * Number(e.mrp || 0), 0), 0)
+        : state.damageRepackings.filter(b => inMonth(b.date, ym)).reduce((s, b) => s + Number(b.repackCost || 0), 0);
+      const totalExpense = mDeliv + mOffice + mConv + mDepotDeb + mTransport + mHonorarium;
 
-      const userList = Object.values(state.users || {}).filter(u => u && u.isActive !== false);
-      const todayAtt = state.attendanceRecords.filter(a => a.date === today);
-      const presentToday = todayAtt.filter(a => a.status === 'Present' || a.status === 'Late').length;
-      const absentToday = todayAtt.filter(a => a.status === 'Absent').length;
-      const leaveToday = todayAtt.filter(a => a.status === 'Leave').length;
-      const attPct = todayAtt.length ? Math.round((presentToday / todayAtt.length) * 100) : 0;
+      const attStaff = Object.values(state.attMod?.users || {}).filter(u => u && u.active !== false);
+      const userList = attStaff.length ? attStaff : Object.values(state.users || {}).filter(u => u && u.isActive !== false);
+      const todayAttMap = state.attMod?.monthAtt?.[today] || {};
+      const modTodayVals = Object.values(todayAttMap);
+      let presentToday = 0, absentToday = 0, leaveToday = 0, todayTotal = 0;
+      if (modTodayVals.length || attStaff.length) {
+        presentToday = modTodayVals.filter(a => a && (a.status === 'P' || a.status === 'T')).length;
+        leaveToday = modTodayVals.filter(a => a && a.status === 'L').length;
+        absentToday = modTodayVals.filter(a => a && a.status === 'A').length;
+        todayTotal = attStaff.length || modTodayVals.length;
+      } else {
+        const todayAtt = state.attendanceRecords.filter(a => a.date === today);
+        presentToday = todayAtt.filter(a => a.status === 'Present' || a.status === 'Late').length;
+        absentToday = todayAtt.filter(a => a.status === 'Absent').length;
+        leaveToday = todayAtt.filter(a => a.status === 'Leave').length;
+        todayTotal = todayAtt.length;
+      }
+      const attPct = todayTotal ? Math.round((presentToday / todayTotal) * 100) : 0;
 
+      const dccForms = state.dccMod?.forms || [];
       const pendingDeliv = state.bills.filter(b => b.status === 'red' || b.status === 'orange').length;
       const pendingDepot = state.depotBills.filter(b => !b.checked).length;
-      const pendingDcc = state.dccApplications.filter(a => (a.status || 'Pending') === 'Pending').length;
+      const pendingDcc = dccForms.length
+        ? dccForms.filter(a => String(a.status || '').startsWith('Pending')).length
+        : state.dccApplications.filter(a => (a.status || 'Pending') === 'Pending').length;
       const pendingTrans = state.transportBills.filter(t => (t.status || 'Pending') === 'Pending').length;
-      const pendingHon = state.doctorHonorariums.filter(h => (h.status || 'Pending') === 'Pending').length;
+      const pendingHon = honPoList.length
+        ? honPoList.filter(p => !p.payOrderNo).length
+        : state.doctorHonorariums.filter(h => (h.status || 'Pending') === 'Pending').length;
       const totalPending = pendingDeliv + pendingDepot + pendingDcc + pendingTrans + pendingHon;
 
       const modules = [
@@ -8028,10 +8193,10 @@
         { key: 'bank', label: 'Bank Deposit', sub: `৳${money(mBank)}`, bg: '#D1FAE5', fg: '#047857' },
         { key: 'conveyance', label: 'Conveyance Bill', sub: `${state.convBills.length} Bills`, bg: '#EDE9FE', fg: '#6D28D9' },
         { key: 'delivery', label: 'Delivery Bill', sub: `${state.bills.length} Bills`, bg: '#DCFCE7', fg: '#15803D' },
-        { key: 'dcc', label: 'DCC Application', sub: `${state.dccApplications.length} Apps`, bg: '#FFEDD5', fg: '#C2410C' },
+        { key: 'dcc', label: 'DCC Application', sub: `${dccForms.length || state.dccApplications.length} Forms`, bg: '#FFEDD5', fg: '#C2410C' },
         { key: 'depot', label: 'Depot Bill', sub: `${state.depotBills.length} Items`, bg: '#CCFBF1', fg: '#0F766E' },
-        { key: 'honorarium', label: 'Doctor Honorarium', sub: `${state.doctorHonorariums.length} Vouchers`, bg: '#FCE7F3', fg: '#BE185D' },
-        { key: 'damage', label: 'Damage & Repacking', sub: `${state.damageRepackings.length} Logs`, bg: '#F3E8FF', fg: '#7E22CE' },
+        { key: 'honorarium', label: 'Doctor Honorarium', sub: `${Object.keys(state.honMod?.doctors || {}).length} Docs • ${honPoList.length} POs`, bg: '#FCE7F3', fg: '#BE185D' },
+        { key: 'damage', label: 'Damage & Repacking', sub: `${(state.dmgMod?.history || []).length || state.damageRepackings.length} Challans`, bg: '#F3E8FF', fg: '#7E22CE' },
         { key: 'office', label: 'Lunch Bills', sub: `৳${money(mOffice)}`, bg: '#ECFCCB', fg: '#4D7C0F' },
         { key: 'transport', label: 'Transport Bill', sub: `${state.transportBills.length} Bills`, bg: '#E0F2FE', fg: '#0369A1' },
         { key: 'setting', label: 'Setting', sub: `${state.depots.length} Depots`, bg: '#F1F5F9', fg: '#334155' },
@@ -8040,7 +8205,7 @@
       const txFeed = [
         ...state.bankDeposits.slice(0, 6).map(d => ({ date: d.date, mod: 'Bank Deposit', desc: d.bankName || 'Deposit', amt: Number(d.amount || 0), status: 'Deposited', pill: 'pill-green', ts: Number(d.timestamp || 0), go: 'bank' })),
         ...state.transportBills.slice(0, 6).map(t => ({ date: t.date, mod: 'Transport', desc: `${t.billNo || ''} ${t.vehicle || ''}`.trim() || 'Transport', amt: Number(t.total || t.amount || 0), status: t.status || 'Pending', pill: t.status === 'Paid' ? 'pill-green' : t.status === 'Approved' ? 'pill-indigo' : 'pill-orange', ts: Number(t.timestamp || 0), go: 'transport' })),
-        ...state.doctorHonorariums.slice(0, 6).map(h => ({ date: h.date, mod: 'Honorarium', desc: h.doctorName || 'Doctor', amt: Number(h.amount || 0), status: h.status || 'Pending', pill: h.status === 'Paid' ? 'pill-green' : 'pill-orange', ts: Number(h.timestamp || 0), go: 'honorarium' })),
+        ...honPoList.slice(0, 6).map(h => ({ date: h.poDate || today, mod: 'Honorarium', desc: state.honMod?.doctors?.[h.doctorId]?.name || 'Doctor PO', amt: Number(h.amount || 0), status: h.payOrderNo ? 'Issued' : 'Pending', pill: h.payOrderNo ? 'pill-green' : 'pill-orange', ts: 0, go: 'honorarium' })),
         ...state.bills.filter(b => b.status !== 'draft').slice(0, 6).map(b => ({ date: getBillDateStr(b), mod: 'Delivery', desc: `${b.daName || ''} • ${b.route || ''}`.trim(), amt: Number(b.totalAmount || 0), status: b.status === 'green' ? 'Approved' : b.status === 'orange' ? 'Checked' : 'Pending', pill: b.status === 'green' ? 'pill-green' : b.status === 'orange' ? 'pill-orange' : 'pill-red', ts: Number(b.timestamp || 0), go: 'delivery' })),
       ].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.ts - a.ts)).slice(0, 7);
 
@@ -8049,7 +8214,7 @@
         pendingDepot ? { title: `${pendingDepot} Depot Bill(s) unchecked`, mod: 'depot', status: 'depot_bills', badge: 'Depot' } : null,
         pendingDcc ? { title: `${pendingDcc} DCC Application(s) pending`, mod: 'dcc', status: 'dcc_main', badge: 'DCC' } : null,
         pendingTrans ? { title: `${pendingTrans} Transport Bill(s) pending`, mod: 'transport', status: 'transport_main', badge: 'Transport' } : null,
-        pendingHon ? { title: `${pendingHon} Doctor Honorarium(s) pending`, mod: 'honorarium', status: 'honorarium_main', badge: 'Honorarium' } : null,
+        pendingHon ? { title: `${pendingHon} Doctor Pay Order(s) awaiting PO No`, mod: 'honorarium', status: 'honorarium_main', badge: 'Honorarium' } : null,
       ].filter(Boolean);
 
       return `${monthFilterHtml()}
@@ -8064,7 +8229,7 @@
         </div>
         <div class="dash-kpi" style="background:linear-gradient(135deg,#ECFDF5,#fff);border-color:#A7F3D0;">
           <div class="dash-kpi-ico" style="background:#059669;color:#fff;">✓</div>
-          <div><div style="font-size:12px;color:#475569;font-weight:600;">Present Today</div><div class="mono" style="font-size:20px;font-weight:800;color:#0B2545;">${presentToday} <span style="font-size:12px;color:#64748B;">/ ${todayAtt.length || userList.length}</span></div></div>
+          <div><div style="font-size:12px;color:#475569;font-weight:600;">Present Today</div><div class="mono" style="font-size:20px;font-weight:800;color:#0B2545;">${presentToday} <span style="font-size:12px;color:#64748B;">/ ${todayTotal || userList.length}</span></div></div>
         </div>
         <div class="dash-kpi" style="background:linear-gradient(135deg,#F5F3FF,#fff);border-color:#DDD6FE;">
           <div class="dash-kpi-ico" style="background:#7C3AED;color:#fff;">👥</div>
@@ -8181,125 +8346,8 @@
       openPrintDoc(`AccuDesk Summary ${ym}`, html, false);
     }
 
-    // ---- 1. ATTENDANCE MODULE ----
-    function viewAttendance() {
-      const ed = state.editingAttendance;
-      const filterDate = state.attendanceFilterDate || todayIso();
-      const staffNames = Array.from(new Set([...DEFAULT_STAFF, ...Object.values(state.users || {}).filter(u => u && u.isActive !== false).map(u => u.name).filter(Boolean)]));
-      const shown = state.attendanceRecords.filter(r => !filterDate || r.date === filterDate);
-      const pres = shown.filter(r => r.status === 'Present' || r.status === 'Late').length;
-      const abs = shown.filter(r => r.status === 'Absent').length;
-      const lve = shown.filter(r => r.status === 'Leave').length;
-      return `<div class="kpi-grid">
-        <div class="kpi" style="border-left-color:#10B981;"><div class="lbl">Present / Late</div><div class="val">${pres}</div></div>
-        <div class="kpi" style="border-left-color:#DC2626;"><div class="lbl">Absent</div><div class="val">${abs}</div></div>
-        <div class="kpi" style="border-left-color:#F59E0B;"><div class="lbl">On Leave</div><div class="val">${lve}</div></div>
-        <div class="kpi" style="border-left-color:#4F46E5;"><div class="lbl">Total Records (${esc(filterDate ? fmtDateDMY(filterDate) : 'All')})</div><div class="val">${shown.length}</div></div>
-      </div>
-      <div class="two-col">
-        <div class="card">
-          <div class="toolbar"><h3>${ed ? 'Edit Attendance' : 'Mark Staff Attendance'}</h3>${ed ? '<button class="btn btn-outline btn-sm" onclick="state.editingAttendance=null;render();">Cancel</button>' : ''}</div>
-          <div class="grid">
-            <div><label>Date</label><input id="attDate" type="date" value="${esc(ed ? ed.date : (filterDate || todayIso()))}" /></div>
-            <div><label>Employee Name</label><input id="attName" list="attStaffList" value="${esc(ed ? ed.staffName : '')}" placeholder="Select or type name" />
-              <datalist id="attStaffList">${staffNames.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
-            </div>
-            <div><label>Status</label><select id="attStatus">
-              ${['Present','Late','Absent','Leave'].map(s => `<option ${(ed?.status || 'Present') === s ? 'selected' : ''}>${s}</option>`).join('')}
-            </select></div>
-            <div><label>Check-In</label><input id="attIn" type="time" value="${esc(ed ? ed.checkIn : '09:00')}" /></div>
-            <div><label>Check-Out</label><input id="attOut" type="time" value="${esc(ed ? ed.checkOut : '17:30')}" /></div>
-            <div><label>Remarks</label><input id="attRem" value="${esc(ed ? ed.remarks : '')}" placeholder="Optional notes" /></div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-teal" onclick="saveAttendance()">${ed ? 'Update Record' : 'Save Attendance'}</button>
-            <button class="btn btn-outline btn-sm" onclick="markAllStaffPresentToday()">Mark All Active Staff Present</button>
-          </div>
-        </div>
-        <div class="card">
-          <div class="toolbar">
-            <h3>Attendance Register</h3>
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input type="date" value="${esc(filterDate)}" onchange="state.attendanceFilterDate=this.value;render();" style="width:155px;" />
-              <button class="btn btn-outline btn-sm" onclick="state.attendanceFilterDate='${todayIso()}';render();">Today</button>
-              <button class="btn btn-outline btn-sm" onclick="state.attendanceFilterDate='';render();">All</button>
-              <button class="btn btn-primary btn-sm" onclick="printAttendanceSheet()">Print</button>
-            </div>
-          </div>
-          <div class="table-wrap"><table>
-            <thead><tr><th>Date</th><th>Staff Name</th><th>In</th><th>Out</th><th>Status</th><th>Remarks</th><th>Actions</th></tr></thead>
-            <tbody>
-              ${shown.map(r => `<tr>
-                <td>${esc(fmtDateDMY(r.date))}</td>
-                <td><strong>${esc(r.staffName)}</strong></td>
-                <td class="mono">${esc(r.checkIn || '-')}</td>
-                <td class="mono">${esc(r.checkOut || '-')}</td>
-                <td><span class="pill ${r.status === 'Present' ? 'pill-green' : r.status === 'Late' ? 'pill-orange' : r.status === 'Leave' ? 'pill-indigo' : 'pill-red'}">${esc(r.status)}</span></td>
-                <td>${esc(r.remarks || '')}</td>
-                <td><div class="row-actions">
-                  <button class="btn btn-outline btn-sm" onclick="editAttendance('${esc(r.id)}')">Edit</button>
-                  <button class="btn btn-danger btn-sm" onclick="deleteAttendance('${esc(r.id)}')">Del</button>
-                </div></td>
-              </tr>`).join('') || '<tr><td colspan="7" class="c" style="color:#64748B;">No attendance records found</td></tr>'}
-            </tbody>
-          </table></div>
-        </div>
-      </div>`;
-    }
-    async function saveAttendance() {
-      const date = document.getElementById('attDate').value;
-      const staffName = document.getElementById('attName').value.trim();
-      const status = document.getElementById('attStatus').value;
-      const checkIn = document.getElementById('attIn').value;
-      const checkOut = document.getElementById('attOut').value;
-      const remarks = document.getElementById('attRem').value.trim();
-      if (!date || !staffName) { toast('Enter date and staff name', true); return; }
-      const payload = { date, staffName, status, checkIn, checkOut, remarks, markedBy: state.currentUser.name, timestamp: Date.now() };
-      try {
-        if (state.editingAttendance) await rtdbUpdate('attendanceRecords/' + state.editingAttendance.id, payload);
-        else await rtdbPush('attendanceRecords', payload);
-        state.editingAttendance = null;
-        await preloadViaRest({ forceRender: true });
-        toast('Attendance saved');
-      } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
-    }
-    async function markAllStaffPresentToday() {
-      const date = document.getElementById('attDate')?.value || todayIso();
-      const users = Object.values(state.users || {}).filter(u => u && u.isActive !== false && u.name);
-      if (!users.length) { toast('No active staff in user list', true); return; }
-      const existingNames = new Set(state.attendanceRecords.filter(r => r.date === date).map(r => r.staffName));
-      let added = 0;
-      try {
-        for (const u of users) {
-          if (existingNames.has(u.name)) continue;
-          await rtdbPush('attendanceRecords', { date, staffName: u.name, status: 'Present', checkIn: '09:00', checkOut: '17:30', remarks: 'Auto-marked', markedBy: state.currentUser.name, timestamp: Date.now() });
-          added++;
-        }
-        await preloadViaRest({ forceRender: true });
-        toast(added ? `Marked ${added} staff present for ${fmtDateDMY(date)}` : 'All active staff already marked for this date');
-      } catch (e) { toast('Failed: ' + cleanErr(e), true); }
-    }
-    function editAttendance(id) { state.editingAttendance = state.attendanceRecords.find(r => r.id === id) || null; render(); }
-    async function deleteAttendance(id) {
-      if (!confirm('Delete attendance record?')) return;
-      await rtdbRemove('attendanceRecords/' + id);
-      await preloadViaRest({ forceRender: true });
-      toast('Deleted');
-    }
-    function printAttendanceSheet() {
-      const filterDate = state.attendanceFilterDate || '';
-      const rows = state.attendanceRecords.filter(r => !filterDate || r.date === filterDate);
-      const depot = getActiveDepot();
-      const html = `<div class="depot-print-paper">
-        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Staff Attendance Sheet (${esc(filterDate ? fmtDateDMY(filterDate) : 'All Dates')})</p></div>
-        <table class="report-table">
-          <thead><tr><th>SL</th><th>Date</th><th>Staff Name</th><th>Check-In</th><th>Check-Out</th><th>Status</th><th>Remarks</th></tr></thead>
-          <tbody>${rows.map((r, i) => `<tr><td>${i+1}</td><td>${esc(fmtDateDMY(r.date))}</td><td class="text-left">${esc(r.staffName)}</td><td>${esc(r.checkIn || '-')}</td><td>${esc(r.checkOut || '-')}</td><td>${esc(r.status)}</td><td class="text-left">${esc(r.remarks || '')}</td></tr>`).join('') || '<tr><td colspan="7">No records</td></tr>'}</tbody>
-        </table>
-        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
-      </div>`;
-      openPrintDoc('Attendance Sheet', html, false);
-    }
+    // ---- 1. ATTENDANCE MODULE (loaded from mod_attendance.js) ----
+
 
     // ---- 2. TRANSPORT BILL MODULE ----
     function viewTransportBills() {
@@ -8419,318 +8467,8 @@
       openPrintDoc('Transport Register', html, false);
     }
 
-    // ---- 3. DAMAGE & REPACKING MODULE ----
-    function viewDamageRepacking() {
-      const ed = state.editingDamage;
-      const ym = state.globalMonth || '';
-      const shown = state.damageRepackings.filter(d => inMonth(d.date, ym));
-      const totLoss = shown.reduce((s, d) => s + Number(d.damageValue || 0), 0);
-      const totCost = shown.reduce((s, d) => s + Number(d.repackCost || 0), 0);
-      return `${monthFilterHtml()}
-      <div class="kpi-grid">
-        <div class="kpi" style="border-left-color:#7E22CE;"><div class="lbl">Damage / Repack Entries</div><div class="val">${shown.length}</div></div>
-        <div class="kpi" style="border-left-color:#DC2626;"><div class="lbl">Damage Value</div><div class="val">৳${money(totLoss)}</div></div>
-        <div class="kpi" style="border-left-color:#0D9488;"><div class="lbl">Repacking Cost</div><div class="val">৳${money(totCost)}</div></div>
-      </div>
-      <div class="two-col">
-        <div class="card">
-          <div class="toolbar"><h3>${ed ? 'Edit Damage / Repacking' : 'New Damage & Repacking Entry'}</h3>${ed ? '<button class="btn btn-outline btn-sm" onclick="state.editingDamage=null;render();">Cancel</button>' : ''}</div>
-          <div class="grid">
-            <div><label>Date</label><input id="dmDate" type="date" value="${esc(ed ? ed.date : todayIso())}" /></div>
-            <div><label>Ref No</label><input id="dmRef" value="${esc(ed ? ed.refNo : 'DR-' + String(state.damageRepackings.length + 1).padStart(3, '0'))}" /></div>
-            <div><label>Product / Item</label><input id="dmProd" value="${esc(ed ? ed.productName : '')}" placeholder="Medicine / Carton item" /></div>
-            <div><label>Batch No</label><input id="dmBatch" value="${esc(ed ? ed.batchNo : '')}" placeholder="Batch / Lot" /></div>
-            <div><label>Qty</label><input id="dmQty" type="number" value="${esc(ed ? ed.qty : 1)}" /></div>
-            <div><label>Damage Value (৳)</label><input id="dmVal" type="number" value="${esc(ed ? ed.damageValue : 0)}" /></div>
-            <div><label>Repacking Cost (৳)</label><input id="dmCost" type="number" value="${esc(ed ? ed.repackCost : 0)}" /></div>
-            <div><label>Status</label><select id="dmStatus">${['Reported','Repacked','Settled'].map(s => `<option ${(ed?.status || 'Reported') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
-          </div>
-          <div style="margin-bottom:10px;"><label>Reason / Remarks</label><input id="dmReason" value="${esc(ed ? ed.reason : '')}" placeholder="Reason for damage or repacking details" /></div>
-          <button class="btn btn-teal" onclick="saveDamageRepacking()">${ed ? 'Update Entry' : 'Save Entry'}</button>
-        </div>
-        <div class="card">
-          <div class="toolbar"><h3>Damage &amp; Repacking Log</h3><button class="btn btn-primary btn-sm" onclick="printDamageReport()">Print Report</button></div>
-          <div class="table-wrap"><table>
-            <thead><tr><th>Date</th><th>Ref</th><th>Product / Batch</th><th class="r">Qty</th><th class="r">Damage ৳</th><th class="r">Repack ৳</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>
-              ${shown.map(d => `<tr>
-                <td>${esc(fmtDateDMY(d.date))}</td>
-                <td class="mono">${esc(d.refNo)}</td>
-                <td><strong>${esc(d.productName)}</strong><div style="font-size:11px;color:#64748B;">Batch: ${esc(d.batchNo || '-')}</div></td>
-                <td class="r mono">${d.qty || 0}</td>
-                <td class="r mono">${money(d.damageValue)}</td>
-                <td class="r mono">${money(d.repackCost)}</td>
-                <td><span class="pill ${d.status === 'Settled' ? 'pill-green' : d.status === 'Repacked' ? 'pill-indigo' : 'pill-red'}">${esc(d.status || 'Reported')}</span></td>
-                <td><div class="row-actions">
-                  <button class="btn btn-outline btn-sm" onclick="editDamage('${esc(d.id)}')">Edit</button>
-                  <button class="btn btn-danger btn-sm" onclick="deleteDamage('${esc(d.id)}')">Del</button>
-                </div></td>
-              </tr>`).join('') || '<tr><td colspan="8" class="c" style="color:#64748B;">No damage/repacking entries</td></tr>'}
-            </tbody>
-          </table></div>
-        </div>
-      </div>`;
-    }
-    async function saveDamageRepacking() {
-      const date = document.getElementById('dmDate').value;
-      const refNo = document.getElementById('dmRef').value.trim();
-      const productName = document.getElementById('dmProd').value.trim();
-      const batchNo = document.getElementById('dmBatch').value.trim();
-      const qty = Number(document.getElementById('dmQty').value || 0);
-      const damageValue = Number(document.getElementById('dmVal').value || 0);
-      const repackCost = Number(document.getElementById('dmCost').value || 0);
-      const status = document.getElementById('dmStatus').value;
-      const reason = document.getElementById('dmReason').value.trim();
-      if (!date || !productName) { toast('Date and Product Name are required', true); return; }
-      const payload = { date, refNo, productName, batchNo, qty, damageValue, repackCost, status, reason, enteredBy: state.currentUser.name, timestamp: Date.now() };
-      try {
-        if (state.editingDamage) await rtdbUpdate('damageRepackings/' + state.editingDamage.id, payload);
-        else await rtdbPush('damageRepackings', payload);
-        state.editingDamage = null;
-        await preloadViaRest({ forceRender: true });
-        toast('Damage & Repacking saved');
-      } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
-    }
-    function editDamage(id) { state.editingDamage = state.damageRepackings.find(d => d.id === id) || null; render(); }
-    async function deleteDamage(id) {
-      if (!confirm('Delete this entry?')) return;
-      await rtdbRemove('damageRepackings/' + id);
-      await preloadViaRest({ forceRender: true });
-      toast('Deleted');
-    }
-    function printDamageReport() {
-      const shown = state.damageRepackings.filter(d => inMonth(d.date, state.globalMonth));
-      const depot = getActiveDepot();
-      const html = `<div class="depot-print-paper">
-        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Damage &amp; Repacking Report (${esc(monthLabel(state.globalMonth))})</p></div>
-        <table class="report-table">
-          <thead><tr><th>SL</th><th>Date</th><th>Ref</th><th>Product</th><th>Batch</th><th>Qty</th><th class="text-right">Damage Value</th><th class="text-right">Repack Cost</th><th>Status</th></tr></thead>
-          <tbody>${shown.map((d, i) => `<tr><td>${i+1}</td><td>${esc(fmtDateDMY(d.date))}</td><td>${esc(d.refNo)}</td><td class="text-left">${esc(d.productName)}</td><td>${esc(d.batchNo || '-')}</td><td>${d.qty}</td><td class="text-right">${money(d.damageValue)}</td><td class="text-right">${money(d.repackCost)}</td><td>${esc(d.status)}</td></tr>`).join('') || '<tr><td colspan="9">No entries</td></tr>'}</tbody>
-        </table>
-        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
-      </div>`;
-      openPrintDoc('Damage & Repacking Report', html, false);
-    }
+    // ---- 3, 4, 5: DAMAGE & REPACKING, DCC APPLICATION, DOCTOR HONORARIUM (loaded from mod_*.js) ----
 
-    // ---- 4. DCC APPLICATION MODULE ----
-    function viewDccApplications() {
-      const ed = state.editingDcc;
-      const ym = state.globalMonth || '';
-      const shown = state.dccApplications.filter(a => inMonth(a.date, ym));
-      const totReq = shown.reduce((s, a) => s + Number(a.requestedAmount || 0), 0);
-      const totApp = shown.reduce((s, a) => s + Number(a.approvedAmount || 0), 0);
-      return `${monthFilterHtml()}
-      <div class="kpi-grid">
-        <div class="kpi" style="border-left-color:#EA580C;"><div class="lbl">DCC Applications</div><div class="val">${shown.length}</div></div>
-        <div class="kpi" style="border-left-color:#6366F1;"><div class="lbl">Requested Total</div><div class="val">৳${money(totReq)}</div></div>
-        <div class="kpi" style="border-left-color:#10B981;"><div class="lbl">Approved Total</div><div class="val">৳${money(totApp)}</div></div>
-      </div>
-      <div class="two-col">
-        <div class="card">
-          <div class="toolbar"><h3>${ed ? 'Edit DCC Application' : 'New DCC Application'}</h3>${ed ? '<button class="btn btn-outline btn-sm" onclick="state.editingDcc=null;render();">Cancel</button>' : ''}</div>
-          <div class="grid">
-            <div><label>Date</label><input id="dccDate" type="date" value="${esc(ed ? ed.date : todayIso())}" /></div>
-            <div><label>Application No</label><input id="dccNo" value="${esc(ed ? ed.appNo : 'DCC-' + String(state.dccApplications.length + 1).padStart(3, '0'))}" /></div>
-            <div><label>Applicant / MPO</label><input id="dccApplicant" value="${esc(ed ? ed.applicant : '')}" placeholder="Applicant name & territory" /></div>
-            <div><label>Doctor / Party Name</label><input id="dccDoctor" value="${esc(ed ? ed.partyName : '')}" placeholder="Doctor / Institution" /></div>
-            <div><label>Requested Amount (৳)</label><input id="dccReq" type="number" value="${esc(ed ? ed.requestedAmount : 0)}" /></div>
-            <div><label>Approved Amount (৳)</label><input id="dccApp" type="number" value="${esc(ed ? ed.approvedAmount : 0)}" /></div>
-            <div><label>Status</label><select id="dccStatus">${['Pending','Approved','Rejected'].map(s => `<option ${(ed?.status || 'Pending') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
-          </div>
-          <div style="margin-bottom:10px;"><label>Subject / Purpose</label><input id="dccSub" value="${esc(ed ? ed.subject : '')}" placeholder="DCC sponsorship / support purpose" /></div>
-          <button class="btn btn-teal" onclick="saveDccApplication()">${ed ? 'Update Application' : 'Submit Application'}</button>
-        </div>
-        <div class="card">
-          <div class="toolbar"><h3>DCC Applications</h3><button class="btn btn-primary btn-sm" onclick="printDccRegister()">Print Register</button></div>
-          <div class="table-wrap"><table>
-            <thead><tr><th>Date</th><th>App No</th><th>Applicant / Doctor</th><th class="r">Requested</th><th class="r">Approved</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>
-              ${shown.map(a => `<tr>
-                <td>${esc(fmtDateDMY(a.date))}</td>
-                <td class="mono"><strong>${esc(a.appNo)}</strong></td>
-                <td><strong>${esc(a.applicant)}</strong><div style="font-size:11px;color:#64748B;">${esc(a.partyName || '')}</div></td>
-                <td class="r mono">${money(a.requestedAmount)}</td>
-                <td class="r mono">${money(a.approvedAmount)}</td>
-                <td><span class="pill ${a.status === 'Approved' ? 'pill-green' : a.status === 'Rejected' ? 'pill-red' : 'pill-orange'}">${esc(a.status || 'Pending')}</span></td>
-                <td><div class="row-actions">
-                  ${a.status === 'Pending' ? `<button class="btn btn-success btn-sm" onclick="approveDcc('${esc(a.id)}')">Approve</button>` : ''}
-                  <button class="btn btn-outline btn-sm" onclick="editDcc('${esc(a.id)}')">Edit</button>
-                  <button class="btn btn-danger btn-sm" onclick="deleteDcc('${esc(a.id)}')">Del</button>
-                </div></td>
-              </tr>`).join('') || '<tr><td colspan="7" class="c" style="color:#64748B;">No DCC applications</td></tr>'}
-            </tbody>
-          </table></div>
-        </div>
-      </div>`;
-    }
-    async function saveDccApplication() {
-      const date = document.getElementById('dccDate').value;
-      const appNo = document.getElementById('dccNo').value.trim();
-      const applicant = document.getElementById('dccApplicant').value.trim();
-      const partyName = document.getElementById('dccDoctor').value.trim();
-      const requestedAmount = Number(document.getElementById('dccReq').value || 0);
-      const approvedAmount = Number(document.getElementById('dccApp').value || 0);
-      const status = document.getElementById('dccStatus').value;
-      const subject = document.getElementById('dccSub').value.trim();
-      if (!date || !applicant) { toast('Date and Applicant are required', true); return; }
-      const payload = { date, appNo, applicant, partyName, requestedAmount, approvedAmount, status, subject, enteredBy: state.currentUser.name, timestamp: Date.now() };
-      try {
-        if (state.editingDcc) await rtdbUpdate('dccApplications/' + state.editingDcc.id, payload);
-        else await rtdbPush('dccApplications', payload);
-        state.editingDcc = null;
-        await preloadViaRest({ forceRender: true });
-        toast('DCC application saved');
-      } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
-    }
-    async function approveDcc(id) {
-      const a = state.dccApplications.find(x => x.id === id);
-      if (!a) return;
-      await rtdbUpdate('dccApplications/' + id, { status: 'Approved', approvedAmount: Number(a.approvedAmount || a.requestedAmount || 0), approvedBy: state.currentUser.name });
-      await preloadViaRest({ forceRender: true });
-      toast('DCC Application Approved');
-    }
-    function editDcc(id) { state.editingDcc = state.dccApplications.find(a => a.id === id) || null; render(); }
-    async function deleteDcc(id) {
-      if (!confirm('Delete DCC application?')) return;
-      await rtdbRemove('dccApplications/' + id);
-      await preloadViaRest({ forceRender: true });
-      toast('Deleted');
-    }
-    function printDccRegister() {
-      const shown = state.dccApplications.filter(a => inMonth(a.date, state.globalMonth));
-      const depot = getActiveDepot();
-      const html = `<div class="depot-print-paper">
-        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — DCC Application Register (${esc(monthLabel(state.globalMonth))})</p></div>
-        <table class="report-table">
-          <thead><tr><th>SL</th><th>Date</th><th>App No</th><th>Applicant</th><th>Doctor / Party</th><th class="text-right">Requested</th><th class="text-right">Approved</th><th>Status</th></tr></thead>
-          <tbody>${shown.map((a, i) => `<tr><td>${i+1}</td><td>${esc(fmtDateDMY(a.date))}</td><td>${esc(a.appNo)}</td><td class="text-left">${esc(a.applicant)}</td><td class="text-left">${esc(a.partyName || '')}</td><td class="text-right">${money(a.requestedAmount)}</td><td class="text-right">${money(a.approvedAmount)}</td><td>${esc(a.status)}</td></tr>`).join('') || '<tr><td colspan="8">No entries</td></tr>'}</tbody>
-        </table>
-        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
-      </div>`;
-      openPrintDoc('DCC Application Register', html, false);
-    }
-
-    // ---- 5. DOCTOR HONORARIUM MODULE ----
-    function viewDoctorHonorarium() {
-      const ed = state.editingHonorarium;
-      const ym = state.globalMonth || '';
-      const shown = state.doctorHonorariums.filter(h => inMonth(h.date, ym));
-      const total = shown.reduce((s, h) => s + Number(h.amount || 0), 0);
-      const paid = shown.filter(h => h.status === 'Paid').reduce((s, h) => s + Number(h.amount || 0), 0);
-      return `${monthFilterHtml()}
-      <div class="kpi-grid">
-        <div class="kpi" style="border-left-color:#BE185D;"><div class="lbl">Honorarium Vouchers</div><div class="val">${shown.length}</div></div>
-        <div class="kpi" style="border-left-color:#6366F1;"><div class="lbl">Total Amount</div><div class="val">৳${money(total)}</div></div>
-        <div class="kpi" style="border-left-color:#10B981;"><div class="lbl">Paid</div><div class="val">৳${money(paid)}</div></div>
-      </div>
-      <div class="two-col">
-        <div class="card">
-          <div class="toolbar"><h3>${ed ? 'Edit Doctor Honorarium' : 'New Doctor Honorarium'}</h3>${ed ? '<button class="btn btn-outline btn-sm" onclick="state.editingHonorarium=null;render();">Cancel</button>' : ''}</div>
-          <div class="grid">
-            <div><label>Date</label><input id="dhDate" type="date" value="${esc(ed ? ed.date : todayIso())}" /></div>
-            <div><label>Voucher No</label><input id="dhNo" value="${esc(ed ? ed.voucherNo : 'DH-' + String(state.doctorHonorariums.length + 1).padStart(3, '0'))}" /></div>
-            <div><label>Doctor Name</label><input id="dhDoc" value="${esc(ed ? ed.doctorName : '')}" placeholder="Dr. Full Name" /></div>
-            <div><label>Specialty / Degree</label><input id="dhSpec" value="${esc(ed ? ed.specialty : '')}" placeholder="MBBS, FCPS..." /></div>
-            <div><label>Territory / Chamber</label><input id="dhTer" value="${esc(ed ? ed.territory : '')}" placeholder="Chamber / Territory" /></div>
-            <div><label>Program / Purpose</label><input id="dhPurp" value="${esc(ed ? ed.purpose : '')}" placeholder="CME / Clinical Meeting" /></div>
-            <div><label>Amount (৳)</label><input id="dhAmt" type="number" value="${esc(ed ? ed.amount : 0)}" /></div>
-            <div><label>Payment Mode</label><select id="dhMode">${['Cash','Cheque','Bank Transfer'].map(s => `<option ${(ed?.paymentMode || 'Cash') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
-            <div><label>Status</label><select id="dhStatus">${['Pending','Paid'].map(s => `<option ${(ed?.status || 'Pending') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
-          </div>
-          <div style="margin-bottom:10px;"><label>Remarks</label><input id="dhRem" value="${esc(ed ? ed.remarks : '')}" /></div>
-          <button class="btn btn-teal" onclick="saveDoctorHonorarium()">${ed ? 'Update Honorarium' : 'Save Honorarium'}</button>
-        </div>
-        <div class="card">
-          <div class="toolbar"><h3>Doctor Honorarium Register</h3><button class="btn btn-primary btn-sm" onclick="printHonorariumRegister()">Print Summary</button></div>
-          <div class="table-wrap"><table>
-            <thead><tr><th>Date</th><th>Voucher</th><th>Doctor / Territory</th><th class="r">Amount</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody>
-              ${shown.map(h => `<tr>
-                <td>${esc(fmtDateDMY(h.date))}</td>
-                <td class="mono">${esc(h.voucherNo)}</td>
-                <td><strong>${esc(h.doctorName)}</strong><div style="font-size:11px;color:#64748B;">${esc(h.specialty || '')} ${h.territory ? '• ' + esc(h.territory) : ''}</div></td>
-                <td class="r mono"><strong>${money(h.amount)}</strong></td>
-                <td><span class="pill ${h.status === 'Paid' ? 'pill-green' : 'pill-orange'}">${esc(h.status || 'Pending')}</span></td>
-                <td><div class="row-actions">
-                  ${h.status !== 'Paid' ? `<button class="btn btn-success btn-sm" onclick="markHonorariumPaid('${esc(h.id)}')">Pay</button>` : ''}
-                  <button class="btn btn-primary btn-sm" onclick="printSingleHonorarium('${esc(h.id)}')">Print</button>
-                  <button class="btn btn-outline btn-sm" onclick="editHonorarium('${esc(h.id)}')">Edit</button>
-                  <button class="btn btn-danger btn-sm" onclick="deleteHonorarium('${esc(h.id)}')">Del</button>
-                </div></td>
-              </tr>`).join('') || '<tr><td colspan="6" class="c" style="color:#64748B;">No doctor honorarium records</td></tr>'}
-            </tbody>
-          </table></div>
-        </div>
-      </div>`;
-    }
-    async function saveDoctorHonorarium() {
-      const date = document.getElementById('dhDate').value;
-      const voucherNo = document.getElementById('dhNo').value.trim();
-      const doctorName = document.getElementById('dhDoc').value.trim();
-      const specialty = document.getElementById('dhSpec').value.trim();
-      const territory = document.getElementById('dhTer').value.trim();
-      const purpose = document.getElementById('dhPurp').value.trim();
-      const amount = Number(document.getElementById('dhAmt').value || 0);
-      const paymentMode = document.getElementById('dhMode').value;
-      const status = document.getElementById('dhStatus').value;
-      const remarks = document.getElementById('dhRem').value.trim();
-      if (!date || !doctorName || amount <= 0) { toast('Enter Date, Doctor Name, and valid Amount', true); return; }
-      const payload = { date, voucherNo, doctorName, specialty, territory, purpose, amount, paymentMode, status, remarks, enteredBy: state.currentUser.name, timestamp: Date.now() };
-      try {
-        if (state.editingHonorarium) await rtdbUpdate('doctorHonorariums/' + state.editingHonorarium.id, payload);
-        else await rtdbPush('doctorHonorariums', payload);
-        state.editingHonorarium = null;
-        await preloadViaRest({ forceRender: true });
-        toast('Doctor Honorarium saved');
-      } catch (e) { toast('Save failed: ' + cleanErr(e), true); }
-    }
-    async function markHonorariumPaid(id) {
-      await rtdbUpdate('doctorHonorariums/' + id, { status: 'Paid', paidBy: state.currentUser.name });
-      await preloadViaRest({ forceRender: true });
-      toast('Marked as Paid');
-    }
-    function editHonorarium(id) { state.editingHonorarium = state.doctorHonorariums.find(h => h.id === id) || null; render(); }
-    async function deleteHonorarium(id) {
-      if (!confirm('Delete honorarium voucher?')) return;
-      await rtdbRemove('doctorHonorariums/' + id);
-      await preloadViaRest({ forceRender: true });
-      toast('Deleted');
-    }
-    function printSingleHonorarium(id) {
-      const h = state.doctorHonorariums.find(x => x.id === id);
-      if (!h) return;
-      const depot = getActiveDepot();
-      const html = `<div class="depot-print-paper">
-        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — DOCTOR HONORARIUM VOUCHER</p></div>
-        <div class="report-meta"><span>Voucher No: ${esc(h.voucherNo)}</span><span>Date: ${esc(fmtDateDMY(h.date))}</span></div>
-        <table class="report-table">
-          <tbody>
-            <tr><th>Doctor Name</th><td class="text-left">${esc(h.doctorName)}</td><th>Specialty</th><td class="text-left">${esc(h.specialty || '-')}</td></tr>
-            <tr><th>Chamber / Territory</th><td class="text-left">${esc(h.territory || '-')}</td><th>Payment Mode</th><td>${esc(h.paymentMode || 'Cash')}</td></tr>
-            <tr><th>Program / Purpose</th><td class="text-left" colspan="3">${esc(h.purpose || '-')}</td></tr>
-            <tr><th>Honorarium Amount</th><td class="text-right"><strong>৳${money(h.amount)}</strong></td><th>Status</th><td>${esc(h.status)}</td></tr>
-            <tr><th>In Words</th><td class="text-left" colspan="3">${esc(numberToWords(h.amount))} Taka Only</td></tr>
-          </tbody>
-        </table>
-        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Recipient Signature</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
-      </div>`;
-      openPrintDoc(`Honorarium ${h.voucherNo}`, html, false);
-    }
-    function printHonorariumRegister() {
-      const shown = state.doctorHonorariums.filter(h => inMonth(h.date, state.globalMonth));
-      const depot = getActiveDepot();
-      const tot = shown.reduce((s, h) => s + Number(h.amount || 0), 0);
-      const html = `<div class="depot-print-paper">
-        <div class="report-header"><h3>MONICO PHARMA LTD.</h3><p>${esc(depot.name)} Depot — Doctor Honorarium Register (${esc(monthLabel(state.globalMonth))})</p></div>
-        <table class="report-table">
-          <thead><tr><th>SL</th><th>Date</th><th>Voucher</th><th>Doctor Name</th><th>Territory</th><th class="text-right">Amount</th><th>Status</th></tr></thead>
-          <tbody>${shown.map((h, i) => `<tr><td>${i+1}</td><td>${esc(fmtDateDMY(h.date))}</td><td>${esc(h.voucherNo)}</td><td class="text-left">${esc(h.doctorName)}</td><td class="text-left">${esc(h.territory || '')}</td><td class="text-right">${money(h.amount)}</td><td>${esc(h.status)}</td></tr>`).join('') || '<tr><td colspan="7">No records</td></tr>'}</tbody>
-          <tfoot><tr><th colspan="5" class="text-right">Total</th><th class="text-right">৳${money(tot)}</th><th></th></tr></tfoot>
-        </table>
-        <div class="signatures"><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Prepared By</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Depot In-Charge</div></div><div class="sign-box"><div class="sign-line"></div><div class="sign-label">Approved By</div></div></div>
-      </div>`;
-      openPrintDoc('Doctor Honorarium Register', html, false);
-    }
 
     // ---- Desktop Quit Cleanup (OnlineUsers) & Preload Integration ----
     window.__cleanupBeforeQuit = async () => {
@@ -8782,6 +8520,12 @@
       }).catch(() => {});
     }
 
+  </script>
+  <script src="mod_attendance.js"></script>
+  <script src="mod_damage.js"></script>
+  <script src="mod_dcc.js"></script>
+  <script src="mod_honorarium.js"></script>
+  <script>
     restoreSession();
   </script>
 </body>

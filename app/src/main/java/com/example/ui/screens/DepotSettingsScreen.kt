@@ -83,7 +83,7 @@ import com.example.viewmodel.AppUiState
 fun DepotSettingsScreen(
   state: AppUiState,
   onSelectActiveDepot: (DepotConfig) -> Unit,
-  onSaveDepot: (DepotConfig, Boolean) -> Unit,
+  onSaveDepot: (DepotConfig, Boolean, Boolean) -> Unit,
   onDeleteDepot: (DepotConfig) -> Unit,
   onTestConnection: (String) -> Unit,
   onClearTestResult: () -> Unit,
@@ -93,12 +93,12 @@ fun DepotSettingsScreen(
   onDeleteUser: (DepotConfig, AppUser) -> Unit,
 ) {
   val currentUser = state.currentUser ?: return
-  val isSystemAdmin = currentUser.role == UserRole.SYSTEMADMIN
+  val isSystemAdmin = currentUser.role == UserRole.SYSTEMADMIN || currentUser.role == UserRole.ADMIN
   val selectableRoles = remember { UserRole.entries.filter { it != UserRole.SYSTEMADMIN } }
 
   val context = LocalContext.current
 
-  // Depot CRUD form state (System Admin only)
+  // Depot CRUD form state (System Admin & DIC)
   var editingDepotId by remember { mutableStateOf<String?>(null) }
   var editingIsDefault by remember { mutableStateOf(false) }
   var editingCreatedAt by remember { mutableStateOf(0L) }
@@ -113,6 +113,11 @@ fun DepotSettingsScreen(
   var dMessagingSenderId by remember { mutableStateOf("") }
   var dAppId by remember { mutableStateOf("") }
   var dMeasurementId by remember { mutableStateOf("") }
+  var dAttDbUrl by remember { mutableStateOf("") }
+  var dDmgDbUrl by remember { mutableStateOf("") }
+  var dDccDbUrl by remember { mutableStateOf("") }
+  var dHonDbUrl by remember { mutableStateOf("") }
+  var importTarget by remember { mutableStateOf("Main Depot DB (All Modules)") }
   var dActive by remember { mutableStateOf(true) }
   var depotErr by remember { mutableStateOf<String?>(null) }
   var importStatus by remember { mutableStateOf<String?>(null) }
@@ -120,22 +125,62 @@ fun DepotSettingsScreen(
   var pasteText by remember { mutableStateOf("") }
   var deleteDepotTarget by remember { mutableStateOf<DepotConfig?>(null) }
 
+  fun populateDepotForm(depot: DepotConfig) {
+    editingDepotId = depot.id
+    editingIsDefault = depot.isDefault
+    editingCreatedAt = depot.createdAt
+    dCode = depot.code
+    dName = depot.name
+    dAddress = depot.address
+    dApiKey = depot.apiKey
+    dAuthDomain = depot.authDomain
+    dUrl = depot.databaseUrl
+    dProjectId = depot.projectId
+    dStorageBucket = depot.storageBucket
+    dMessagingSenderId = depot.messagingSenderId
+    dAppId = depot.appId
+    dMeasurementId = depot.measurementId
+    dAttDbUrl = depot.attendanceDbUrl
+    dDmgDbUrl = depot.damageDbUrl
+    dDccDbUrl = depot.dccDbUrl
+    dHonDbUrl = depot.honorariumDbUrl
+    dActive = depot.isActive
+    depotErr = null
+    importStatus = null
+  }
+
   fun applyImportedConfig(rawText: String) {
     val res = FirebaseConfig.parseFirebaseConfigText(rawText)
     res.onSuccess { cfg ->
-      if (cfg.apiKey.isNotBlank()) dApiKey = cfg.apiKey
-      if (cfg.authDomain.isNotBlank()) dAuthDomain = cfg.authDomain
-      if (cfg.databaseUrl.isNotBlank()) dUrl = cfg.databaseUrl
-      if (cfg.projectId.isNotBlank()) dProjectId = cfg.projectId
-      if (cfg.storageBucket.isNotBlank()) dStorageBucket = cfg.storageBucket
-      if (cfg.messagingSenderId.isNotBlank()) dMessagingSenderId = cfg.messagingSenderId
-      if (cfg.appId.isNotBlank()) dAppId = cfg.appId
-      if (cfg.measurementId.isNotBlank()) dMeasurementId = cfg.measurementId
+      when {
+        importTarget.startsWith("Attendance") -> {
+          if (cfg.databaseUrl.isNotBlank()) dAttDbUrl = cfg.databaseUrl
+        }
+        importTarget.startsWith("Damage") -> {
+          if (cfg.databaseUrl.isNotBlank()) dDmgDbUrl = cfg.databaseUrl
+        }
+        importTarget.startsWith("DCC") -> {
+          if (cfg.databaseUrl.isNotBlank()) dDccDbUrl = cfg.databaseUrl
+        }
+        importTarget.startsWith("Doctor Honorarium") -> {
+          if (cfg.databaseUrl.isNotBlank()) dHonDbUrl = cfg.databaseUrl
+        }
+        else -> {
+          if (cfg.apiKey.isNotBlank()) dApiKey = cfg.apiKey
+          if (cfg.authDomain.isNotBlank()) dAuthDomain = cfg.authDomain
+          if (cfg.databaseUrl.isNotBlank()) dUrl = cfg.databaseUrl
+          if (cfg.projectId.isNotBlank()) dProjectId = cfg.projectId
+          if (cfg.storageBucket.isNotBlank()) dStorageBucket = cfg.storageBucket
+          if (cfg.messagingSenderId.isNotBlank()) dMessagingSenderId = cfg.messagingSenderId
+          if (cfg.appId.isNotBlank()) dAppId = cfg.appId
+          if (cfg.measurementId.isNotBlank()) dMeasurementId = cfg.measurementId
+        }
+      }
       depotErr = null
       importStatus = if (cfg.databaseUrl.isBlank()) {
         "Imported from ${cfg.sourceType}. Please also enter Database URL."
       } else {
-        "Imported from ${cfg.sourceType}"
+        "Imported into $importTarget from ${cfg.sourceType}"
       }
     }.onFailure { err ->
       importStatus = null
@@ -175,6 +220,11 @@ fun DepotSettingsScreen(
     dMessagingSenderId = ""
     dAppId = ""
     dMeasurementId = ""
+    dAttDbUrl = ""
+    dDmgDbUrl = ""
+    dDccDbUrl = ""
+    dHonDbUrl = ""
+    importTarget = "Main Depot DB (All Modules)"
     dActive = true
     depotErr = null
     importStatus = null
@@ -263,9 +313,37 @@ fun DepotSettingsScreen(
               }
             }
             Text(
-              "Each depot uses its own isolated Firebase project config. Import google-services.json or paste Firebase config to auto-fill.",
+              "Choose a depot to configure, then import google-services.json or paste config. Any database uploaded for a depot is automatically routed whenever that depot is active or signed in.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            DropdownField(
+              label = "Upload For Depot",
+              selected = editingDepotId?.let { id ->
+                state.depots.firstOrNull { it.id == id }?.let { "${it.name} (${it.code})" }
+              } ?: "+ New Depot Database",
+              options = listOf("+ New Depot Database") + state.depots.map { "${it.name} (${it.code})" },
+              onSelected = { lbl ->
+                if (lbl == "+ New Depot Database") {
+                  resetDepotForm()
+                } else {
+                  state.depots.firstOrNull { "${it.name} (${it.code})" == lbl }?.let(::populateDepotForm)
+                }
+              },
+              modifier = Modifier.fillMaxWidth().testTag("depot_upload_for_dropdown"),
+            )
+            DropdownField(
+              label = "Database Target",
+              selected = importTarget,
+              options = listOf(
+                "Main Depot DB (All Modules)",
+                "Attendance Module DB",
+                "Damage & Repacking DB",
+                "DCC Application DB",
+                "Doctor Honorarium DB",
+              ),
+              onSelected = { importTarget = it },
+              modifier = Modifier.fillMaxWidth().testTag("depot_target_dropdown"),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               OutlinedButton(
@@ -399,6 +477,39 @@ fun DepotSettingsScreen(
               }
             }
 
+            OutlinedTextField(
+              value = dAttDbUrl,
+              onValueChange = { dAttDbUrl = it },
+              label = { Text("Attendance DB URL (optional)") },
+              placeholder = { Text("Auto uses main databaseURL") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("depot_att_url_input"),
+            )
+            OutlinedTextField(
+              value = dDmgDbUrl,
+              onValueChange = { dDmgDbUrl = it },
+              label = { Text("Damage & Repacking DB URL (optional)") },
+              placeholder = { Text("Auto uses main databaseURL") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("depot_dmg_url_input"),
+            )
+            OutlinedTextField(
+              value = dDccDbUrl,
+              onValueChange = { dDccDbUrl = it },
+              label = { Text("DCC Application DB URL (optional)") },
+              placeholder = { Text("Auto uses main databaseURL") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("depot_dcc_url_input"),
+            )
+            OutlinedTextField(
+              value = dHonDbUrl,
+              onValueChange = { dHonDbUrl = it },
+              label = { Text("Doctor Honorarium DB URL (optional)") },
+              placeholder = { Text("Auto uses main databaseURL") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("depot_hon_url_input"),
+            )
+
             if (!depotErr.isNullOrBlank()) {
               Text(depotErr!!, color = CrimsonErr, style = MaterialTheme.typography.bodySmall)
             }
@@ -409,6 +520,48 @@ fun DepotSettingsScreen(
                 bg = if (ok) EmeraldSoft else CrimsonSoft,
                 fg = if (ok) EmeraldOk else CrimsonErr,
               )
+            }
+
+            fun validateAndSubmit(activateNow: Boolean) {
+              val normalized = FirebaseConfig.normalizeDatabaseUrl(dUrl)
+              if (dCode.isBlank() || dName.isBlank()) {
+                depotErr = "Enter Depot Code and Depot Name"
+                return
+              }
+              if (!FirebaseConfig.isValidFirebaseRtdbUrl(normalized)) {
+                depotErr = "Database URL must be https://*.firebasedatabase.app or https://*.firebaseio.com"
+                return
+              }
+              val modUrls = listOf(dAttDbUrl, dDmgDbUrl, dDccDbUrl, dHonDbUrl)
+                .map { FirebaseConfig.normalizeDatabaseUrl(it) }
+              if (modUrls.any { it.isNotBlank() && !FirebaseConfig.isValidFirebaseRtdbUrl(it) }) {
+                depotErr = "Optional module DB URL must be https://*.firebasedatabase.app or https://*.firebaseio.com"
+                return
+              }
+              depotErr = null
+              val cfg = DepotConfig(
+                id = editingDepotId.orEmpty(),
+                code = dCode.trim().uppercase(),
+                name = dName.trim(),
+                address = dAddress.trim(),
+                apiKey = dApiKey.trim(),
+                authDomain = dAuthDomain.trim(),
+                databaseUrl = normalized,
+                projectId = dProjectId.trim(),
+                storageBucket = dStorageBucket.trim(),
+                messagingSenderId = dMessagingSenderId.trim(),
+                appId = dAppId.trim(),
+                measurementId = dMeasurementId.trim(),
+                attendanceDbUrl = modUrls[0],
+                damageDbUrl = modUrls[1],
+                dccDbUrl = modUrls[2],
+                honorariumDbUrl = modUrls[3],
+                isDefault = editingIsDefault,
+                isActive = if (editingIsDefault) true else dActive,
+                createdAt = editingCreatedAt,
+              )
+              onSaveDepot(cfg, editingDepotId != null, activateNow)
+              resetDepotForm()
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -423,55 +576,35 @@ fun DepotSettingsScreen(
                   onTestConnection(normalized)
                 },
                 enabled = !state.isTestingDepot && dUrl.isNotBlank(),
-                modifier = Modifier.weight(1f).height(48.dp).testTag("depot_test_btn"),
+                modifier = Modifier.weight(0.9f).height(48.dp).testTag("depot_test_btn"),
               ) {
                 if (state.isTestingDepot) {
                   CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 } else {
                   Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 Text("Test")
               }
               Button(
-                onClick = {
-                  val normalized = FirebaseConfig.normalizeDatabaseUrl(dUrl)
-                  if (dCode.isBlank() || dName.isBlank()) {
-                    depotErr = "Enter Depot Code and Depot Name"
-                    return@Button
-                  }
-                  if (!FirebaseConfig.isValidFirebaseRtdbUrl(normalized)) {
-                    depotErr = "Database URL must be https://*.firebasedatabase.app or https://*.firebaseio.com"
-                    return@Button
-                  }
-                  depotErr = null
-                  val cfg = DepotConfig(
-                    id = editingDepotId.orEmpty(),
-                    code = dCode.trim().uppercase(),
-                    name = dName.trim(),
-                    address = dAddress.trim(),
-                    apiKey = dApiKey.trim(),
-                    authDomain = dAuthDomain.trim(),
-                    databaseUrl = normalized,
-                    projectId = dProjectId.trim(),
-                    storageBucket = dStorageBucket.trim(),
-                    messagingSenderId = dMessagingSenderId.trim(),
-                    appId = dAppId.trim(),
-                    measurementId = dMeasurementId.trim(),
-                    isDefault = editingIsDefault,
-                    isActive = if (editingIsDefault) true else dActive,
-                    createdAt = editingCreatedAt,
-                  )
-                  onSaveDepot(cfg, editingDepotId != null)
-                  resetDepotForm()
-                },
+                onClick = { validateAndSubmit(false) },
                 enabled = !state.isBusy,
                 colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
-                modifier = Modifier.weight(1.4f).height(48.dp).testTag("depot_save_btn"),
+                modifier = Modifier.weight(1.1f).height(48.dp).testTag("depot_save_btn"),
               ) {
                 Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (editingDepotId == null) "Save Depot" else "Update Depot")
+                Spacer(Modifier.width(4.dp))
+                Text(if (editingDepotId == null) "Save" else "Update", maxLines = 1)
+              }
+              Button(
+                onClick = { validateAndSubmit(true) },
+                enabled = !state.isBusy,
+                colors = ButtonDefaults.buttonColors(containerColor = TealAccent),
+                modifier = Modifier.weight(1.25f).height(48.dp).testTag("depot_save_use_btn"),
+              ) {
+                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Save & Use", maxLines = 1)
               }
             }
           }
@@ -513,6 +646,20 @@ fun DepotSettingsScreen(
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
+                val modLabels = listOfNotNull(
+                  if (depot.attendanceDbUrl.isNotBlank()) "Att DB" else null,
+                  if (depot.damageDbUrl.isNotBlank()) "Dmg DB" else null,
+                  if (depot.dccDbUrl.isNotBlank()) "DCC DB" else null,
+                  if (depot.honorariumDbUrl.isNotBlank()) "Hon DB" else null,
+                )
+                if (modLabels.isNotEmpty()) {
+                  Spacer(Modifier.height(4.dp))
+                  Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    modLabels.forEach { badge ->
+                      StatusPill(badge, MaterialTheme.colorScheme.secondaryContainer, NavyPrimary)
+                    }
+                  }
+                }
               }
               Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (isActiveDb) {
@@ -550,25 +697,7 @@ fun DepotSettingsScreen(
                 Icon(Icons.Rounded.NetworkCheck, contentDescription = "Test depot connection", tint = TealAccent)
               }
               IconButton(
-                onClick = {
-                  editingDepotId = depot.id
-                  editingIsDefault = depot.isDefault
-                  editingCreatedAt = depot.createdAt
-                  dCode = depot.code
-                  dName = depot.name
-                  dAddress = depot.address
-                  dApiKey = depot.apiKey
-                  dAuthDomain = depot.authDomain
-                  dUrl = depot.databaseUrl
-                  dProjectId = depot.projectId
-                  dStorageBucket = depot.storageBucket
-                  dMessagingSenderId = depot.messagingSenderId
-                  dAppId = depot.appId
-                  dMeasurementId = depot.measurementId
-                  dActive = depot.isActive
-                  depotErr = null
-                  importStatus = null
-                },
+                onClick = { populateDepotForm(depot) },
                 modifier = Modifier.testTag("depot_edit_${depot.id}"),
               ) {
                 Icon(Icons.Rounded.Edit, contentDescription = "Edit depot", tint = AmberWarn)
@@ -609,7 +738,7 @@ fun DepotSettingsScreen(
               Text(dep.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(
-              "Connected strictly to your assigned depot database. Only System Admin (KS) can add, edit, or switch depot databases.",
+              "Connected strictly to your assigned depot database. Only System Admin or DIC can add, edit, or switch depot databases.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -48,12 +48,25 @@ class SessionManager(context: Context) {
     }.getOrNull()
   }
 
-  fun saveActiveDepot(depotId: String, databaseUrl: String) {
+  fun saveActiveDepot(
+    depotId: String,
+    databaseUrl: String,
+    attendanceDbUrl: String = "",
+    damageDbUrl: String = "",
+    dccDbUrl: String = "",
+    honorariumDbUrl: String = "",
+  ) {
     prefs.edit()
       .putString(KEY_ACTIVE_DEPOT_ID, depotId)
       .putString(KEY_ACTIVE_DEPOT_URL, FirebaseConfig.normalizeDatabaseUrl(databaseUrl))
+      .putString(KEY_ATT_DB_URL, FirebaseConfig.normalizeDatabaseUrl(attendanceDbUrl))
+      .putString(KEY_DMG_DB_URL, FirebaseConfig.normalizeDatabaseUrl(damageDbUrl))
+      .putString(KEY_DCC_DB_URL, FirebaseConfig.normalizeDatabaseUrl(dccDbUrl))
+      .putString(KEY_HON_DB_URL, FirebaseConfig.normalizeDatabaseUrl(honorariumDbUrl))
       .apply()
   }
+
+  fun hasSavedActiveDepot(): Boolean = prefs.contains(KEY_ACTIVE_DEPOT_ID)
 
   fun loadActiveDepotId(): String = prefs.getString(KEY_ACTIVE_DEPOT_ID, FirebaseConfig.DEFAULT_DEPOT_ID).orEmpty()
     .ifBlank { FirebaseConfig.DEFAULT_DEPOT_ID }
@@ -61,8 +74,27 @@ class SessionManager(context: Context) {
   fun loadActiveDepotUrl(): String = prefs.getString(KEY_ACTIVE_DEPOT_URL, FirebaseConfig.DATABASE_URL).orEmpty()
     .ifBlank { FirebaseConfig.DATABASE_URL }
 
+  fun loadModuleDbUrl(module: String): String {
+    val key = when (module.lowercase()) {
+      "attendance" -> KEY_ATT_DB_URL
+      "damage" -> KEY_DMG_DB_URL
+      "dcc" -> KEY_DCC_DB_URL
+      "honorarium" -> KEY_HON_DB_URL
+      else -> KEY_ACTIVE_DEPOT_URL
+    }
+    return prefs.getString(key, "").orEmpty().ifBlank { loadActiveDepotUrl() }
+  }
+
   fun clearUser() {
-    prefs.edit().remove(KEY_USER).apply()
+    prefs.edit()
+      .remove(KEY_USER)
+      .remove(KEY_ACTIVE_DEPOT_ID)
+      .remove(KEY_ACTIVE_DEPOT_URL)
+      .remove(KEY_ATT_DB_URL)
+      .remove(KEY_DMG_DB_URL)
+      .remove(KEY_DCC_DB_URL)
+      .remove(KEY_HON_DB_URL)
+      .apply()
   }
 
   fun saveCache(key: String, json: String) {
@@ -85,5 +117,9 @@ class SessionManager(context: Context) {
     private const val KEY_USER = "auth_user_v2"
     private const val KEY_ACTIVE_DEPOT_ID = "active_depot_id_v1"
     private const val KEY_ACTIVE_DEPOT_URL = "active_depot_url_v1"
+    private const val KEY_ATT_DB_URL = "active_att_db_url_v1"
+    private const val KEY_DMG_DB_URL = "active_dmg_db_url_v1"
+    private const val KEY_DCC_DB_URL = "active_dcc_db_url_v1"
+    private const val KEY_HON_DB_URL = "active_hon_db_url_v1"
   }
 }

@@ -81,11 +81,26 @@ data class DepotConfig(
   val messagingSenderId: String = "",
   val appId: String = "",
   val measurementId: String = "",
+  val attendanceDbUrl: String = "",
+  val damageDbUrl: String = "",
+  val dccDbUrl: String = "",
+  val honorariumDbUrl: String = "",
   val isDefault: Boolean = false,
   val isActive: Boolean = true,
   val createdAt: Long = 0L,
   val updatedAt: Long = 0L,
-)
+) {
+  fun dbUrlFor(module: String): String {
+    val specific = when (module.lowercase()) {
+      "attendance" -> attendanceDbUrl
+      "damage" -> damageDbUrl
+      "dcc" -> dccDbUrl
+      "honorarium" -> honorariumDbUrl
+      else -> ""
+    }
+    return specific.ifBlank { databaseUrl }
+  }
+}
 
 data class AppUser(
   val key: String,
@@ -456,4 +471,245 @@ data class DoctorHonorarium(
   val enteredBy: String = "",
   val timestamp: Long = 0L,
 )
+
+// ---- UPGRADED MODULE 1: ATTENDANCE & PAYROLL ----
+
+data class AttConfig(
+  val startTime: String = "08:30",
+  val lateTime: String = "09:10",
+  val endTime: String = "19:00",
+  val checkoutUnlockTime: String = "19:00",
+)
+
+data class AttStaffUser(
+  val uid: String = "",
+  val id: String = "",
+  val name: String = "",
+  val designation: String = "",
+  val depot: String = "Kushtia",
+  val joinDate: String = "",
+  val salary: Double = 0.0,
+  val mobile: String = "",
+  val role: String = "DA", // DIC, ADIC, DA
+  val password: String = "",
+  val active: Boolean = true,
+  val deactivatedAt: String = "",
+)
+
+data class AttHoliday(
+  val date: String = "",
+  val name: String = "",
+)
+
+data class AttDayRecord(
+  val date: String = "",
+  val uid: String = "",
+  val status: String = "P", // P, A, T, L, H
+  val approved: Boolean = true,
+  val submittedBy: String = "",
+  val inTime: String = "",
+  val outTime: String = "",
+  val inLocation: String = "",
+  val outLocation: String = "",
+  val image: String = "",
+)
+
+// ---- UPGRADED MODULE 2: DAMAGE & REPACKING ----
+
+data class DmgProduct(
+  val id: String = "",
+  val name: String = "",
+  val pack: String = "",
+  val mrp: Double = 0.0,
+)
+
+data class DmgReason(
+  val id: String = "",
+  val name: String = "",
+  val type: String = "repacking", // repacking | damage
+)
+
+data class DmgEntry(
+  val product: String = "",
+  val packSize: String = "",
+  val batch: String = "",
+  val mfgDate: String = "",
+  val expDate: String = "",
+  val qty: Int = 1,
+  val mrp: Double = 0.0,
+  val reason: String = "",
+  val remarks: String = "",
+)
+
+data class DmgChallan(
+  val id: String = "",
+  val type: String = "repacking", // repacking | damage
+  val ref: String = "",
+  val date: String = "",
+  val createdAt: String = "",
+  val entries: List<DmgEntry> = emptyList(),
+)
+
+data class DmgSignatures(
+  val dic: String = "",
+  val srRsm: String = "",
+)
+
+// ---- UPGRADED MODULE 3: DCC APPLICATION ----
+
+data class DccSignatures(
+  val mpo: String = "",
+  val am: String = "",
+  val rsm: String = "",
+  val pmd: String = "",
+  val hop: String = "",
+  val it: String = "",
+  val dic: String = "",
+)
+
+data class DccForm(
+  val key: String = "",
+  val formNumber: String = "",
+  val formId: String = "",
+  val dateBangla: String = "",
+  val chemistCode: String = "",
+  val pharmacyName: String = "",
+  val pharmacyAddress: String = "",
+  val dccName: String = "",
+  val dccMobile: String = "",
+  val startDate: String = "",
+  val endDate: String = "",
+  val salesAmount: Double = 0.0,
+  val discountPercent: Double = 0.0,
+  val applicantId: String = "",
+  val depotName: String = "Kushtia",
+  val region: String = "",
+  val territory: String = "",
+  val mpoName: String = "",
+  val amName: String = "",
+  val rsmName: String = "",
+  val dicName: String = "",
+  val dicDate: String = "",
+  val chemistSignText: String = "",
+  val signatures: DccSignatures = DccSignatures(),
+  val status: String = "Pending at AM",
+  val remarks: String = "",
+  val createdBy: String = "",
+  val createdAt: String = "",
+  val updatedAt: String = "",
+)
+
+data class DccApplicant(
+  val id: String = "",
+  val name: String = "",
+  val depotName: String = "",
+  val region: String = "",
+  val territory: String = "",
+  val mobile: String = "",
+)
+
+data class DccMgmtPerson(
+  val id: String = "",
+  val name: String = "",
+  val region: String = "",
+  val phone: String = "",
+)
+
+data class DccUserAccount(
+  val id: String = "",
+  val username: String = "",
+  val role: String = "MPO", // MPO, AM, RSM, DIC, Admin
+  val name: String = "",
+  val password: String = "",
+)
+
+// ---- UPGRADED MODULE 4: DOCTOR HONORARIUM ----
+
+data class HonMpoTransfer(
+  val date: String = "",
+  val prevMpoId: String = "",
+  val newMpoId: String = "",
+)
+
+data class HonDoctor(
+  val id: String = "",
+  val doctorId: String = "",
+  val name: String = "",
+  val degree: String = "",
+  val specialty: String = "",
+  val chamber: String = "",
+  val mobile: String = "",
+  val territory: String = "",
+  val amount: Double = 0.0,
+  val bankName: String = "",
+  val acNo: String = "",
+  val branchName: String = "",
+  val assignedMpoId: String = "",
+  val mpoHistory: List<HonMpoTransfer> = emptyList(),
+  val active: Boolean = true,
+)
+
+data class HonMpo(
+  val id: String = "",
+  val name: String = "",
+  val employeeId: String = "",
+  val area: String = "",
+  val territory: String = "",
+  val mobile: String = "",
+  val joiningDate: String = "",
+  val active: Boolean = true,
+)
+
+data class HonSalesEntry(
+  val mpoId: String = "",
+  val month: String = "",
+  val tp1: Double = 0.0,
+  val tp2: Double = 0.0,
+  val commit: Double = 0.0,
+)
+
+data class HonPayOrder(
+  val id: String = "",
+  val doctorId: String = "",
+  val mpoId: String = "",
+  val amount: Double = 0.0,
+  val month: String = "",
+  val payOrderNo: String = "",
+  val poDate: String = "",
+  val poType: String = "In Favor of Doctor",
+  val commission: Double = 0.0,
+  val vat: Double = 0.0,
+  val tp1: Double = 0.0,
+  val tp2: Double = 0.0,
+  val remarks: String = "",
+  val poImage: String = "",
+  val isCancelled: Boolean = false,
+)
+
+data class HonSalesAlloc(
+  val amount: Double = 0.0,
+  val defaultAmount: Double = 0.0,
+  val manuallyEdited: Boolean = false,
+)
+
+data class HonSlab(
+  val min: Double = 0.0,
+  val max: Double = 0.0,
+  val commission: Double = 0.0,
+)
+
+data class HonSettings(
+  val defaultType: String = "In Favor of Doctor",
+  val commissionSlabs: List<HonSlab> = listOf(
+    HonSlab(1.0, 10000.0, 30.0),
+    HonSlab(10001.0, 25000.0, 40.0),
+    HonSlab(25001.0, 100000.0, 60.0),
+    HonSlab(100001.0, 500000.0, 120.0),
+  ),
+  val qualifiedCurrentMonth: Double = 80000.0,
+  val qualifiedNextMonth: Double = 80000.0,
+  val dicSign: String = "",
+  val rsmSign: String = "",
+)
+
 

@@ -110,7 +110,7 @@ import com.example.ui.components.RolePill
 import com.example.ui.components.SyncBadge
 import com.example.ui.components.UserAvatar
 import com.example.ui.screens.AccuDeskDashboardScreen
-import com.example.ui.screens.AttendanceScreen
+import com.example.ui.screens.AttendanceModuleScreen
 import com.example.ui.screens.BankDashboardScreen
 import com.example.ui.screens.BankDepositEntryScreen
 import com.example.ui.screens.BankManageScreen
@@ -120,8 +120,8 @@ import com.example.ui.screens.ConvEntryScreen
 import com.example.ui.screens.ConvIouScreen
 import com.example.ui.screens.ConvLocationsScreen
 import com.example.ui.screens.ConvSummaryScreen
-import com.example.ui.screens.DamageRepackingScreen
-import com.example.ui.screens.DccApplicationsScreen
+import com.example.ui.screens.DamageModuleScreen
+import com.example.ui.screens.DccModuleScreen
 import com.example.ui.screens.DeliveryBillEntryScreen
 import com.example.ui.screens.DeliveryDashboardScreen
 import com.example.ui.screens.DeliveryHistoryScreen
@@ -129,8 +129,8 @@ import com.example.ui.screens.DepotBillsScreen
 import com.example.ui.screens.DepotOverviewScreen
 import com.example.ui.screens.DepotParticularsScreen
 import com.example.ui.screens.DepotSettingsScreen
-import com.example.ui.screens.DoctorHonorariumScreen
 import com.example.ui.screens.EditProfileDialog
+import com.example.ui.screens.HonorariumModuleScreen
 import com.example.ui.screens.IouManagementScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.OfficeCleaningScreen
@@ -469,11 +469,22 @@ private fun AuthenticatedShell(
                 onSelectSuite = vm::switchSuite,
                 onNavigateTab = { s, t -> vm.switchSuite(s); vm.selectTab(t) },
               )
-              AppTab.ATTENDANCE_MAIN -> AttendanceScreen(
+              AppTab.ATTENDANCE_MAIN -> AttendanceModuleScreen(
                 state = state,
-                onSave = vm::saveAttendance,
-                onMarkAllPresent = vm::markAllStaffPresentToday,
-                onDelete = vm::deleteAttendance,
+                onMonthChange = vm::setGlobalMonth,
+                onSaveDayRecord = vm::saveAttDayRecord,
+                onSaveBulkDay = vm::saveAttBulkDay,
+                onSaveMonthlyGrid = vm::saveAttMonthlyGrid,
+                onApproveRecord = vm::approveAttDayRecord,
+                onDeleteRecord = vm::deleteAttDayRecord,
+                onSaveStaff = vm::saveAttStaff,
+                onToggleStaffActive = vm::toggleAttStaffActive,
+                onDeleteStaff = vm::deleteAttStaff,
+                onImportDepotStaff = vm::importAttStaffFromDepot,
+                onSaveHoliday = vm::saveAttHoliday,
+                onDeleteHoliday = vm::deleteAttHoliday,
+                onSaveConfig = vm::saveAttConfig,
+                onSaveSignature = vm::saveAttSignature,
               )
               AppTab.TRANSPORT_MAIN -> TransportBillsScreen(
                 state = state,
@@ -481,25 +492,45 @@ private fun AuthenticatedShell(
                 onSave = vm::saveTransportBill,
                 onDelete = vm::deleteTransportBill,
               )
-              AppTab.DAMAGE_MAIN -> DamageRepackingScreen(
+              AppTab.DAMAGE_MAIN -> DamageModuleScreen(
                 state = state,
-                onMonthChange = vm::setGlobalMonth,
-                onSave = vm::saveDamageRepacking,
-                onDelete = vm::deleteDamageRepacking,
+                onSaveChallan = vm::saveDmgChallan,
+                onDeleteChallan = vm::deleteDmgChallan,
+                onSaveProduct = vm::saveDmgProduct,
+                onImportCsv = vm::importDmgProductsCsv,
+                onDeleteProduct = vm::deleteDmgProduct,
+                onSaveReason = vm::saveDmgReason,
+                onDeleteReason = vm::deleteDmgReason,
+                onSaveSignature = vm::saveDmgSignature,
               )
-              AppTab.DCC_MAIN -> DccApplicationsScreen(
+              AppTab.DCC_MAIN -> DccModuleScreen(
                 state = state,
-                onMonthChange = vm::setGlobalMonth,
-                onApprove = vm::approveDccApplication,
-                onSave = vm::saveDccApplication,
-                onDelete = vm::deleteDccApplication,
+                onSaveForm = vm::saveDccForm,
+                onTransitionForm = vm::transitionDccForm,
+                onDeleteForm = vm::deleteDccForm,
+                onSaveApplicant = vm::saveDccApplicant,
+                onSaveMgmt = vm::saveDccMgmtPerson,
+                onSaveDccUser = vm::saveDccUserAccount,
+                onDeleteMaster = vm::deleteDccMasterItem,
               )
-              AppTab.HONORARIUM_MAIN -> DoctorHonorariumScreen(
+              AppTab.HONORARIUM_MAIN -> HonorariumModuleScreen(
                 state = state,
                 onMonthChange = vm::setGlobalMonth,
-                onMarkPaid = vm::markHonorariumPaid,
-                onSave = vm::saveDoctorHonorarium,
-                onDelete = vm::deleteDoctorHonorarium,
+                onSavePayOrder = vm::saveHonPayOrder,
+                onQuickSavePoNo = vm::quickSaveHonPoNo,
+                onToggleCancelPo = vm::toggleCancelHonPo,
+                onDeletePayOrder = vm::deleteHonPayOrder,
+                onSaveMpoSale = vm::saveHonMpoSale,
+                onSaveSalesAlloc = vm::saveHonSalesAlloc,
+                onAutoDistribute = vm::autoDistributeHonMonth,
+                onToggleHold = vm::toggleHonHold,
+                onSaveDoctor = vm::saveHonDoctor,
+                onDeleteDoctor = vm::deleteHonDoctor,
+                onSaveMpo = vm::saveHonMpo,
+                onDeleteMpo = vm::deleteHonMpo,
+                onSaveSettings = vm::saveHonSettings,
+                onSaveSignature = vm::saveHonSignature,
+                onSaveAreas = vm::saveHonAreas,
               )
               AppTab.DELIVERY_DASHBOARD -> DeliveryDashboardScreen(
                 state = state,
@@ -726,7 +757,7 @@ private fun AppHeaderBar(
 ) {
   var profileMenuOpen by remember { mutableStateOf(false) }
   var depotMenuOpen by remember { mutableStateOf(false) }
-  val isSystemAdmin = user.role == UserRole.SYSTEMADMIN
+  val canSwitchDepot = user.role == UserRole.SYSTEMADMIN || user.role == UserRole.ADMIN
 
   Surface(
     color = NavyDeep,
@@ -785,7 +816,7 @@ private fun AppHeaderBar(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          if (isSystemAdmin && depots.isNotEmpty()) {
+          if (canSwitchDepot && depots.isNotEmpty()) {
             Box {
               Surface(
                 shape = RoundedCornerShape(10.dp),
