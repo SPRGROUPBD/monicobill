@@ -968,75 +968,6 @@
         return secondaryDepotApps[appName]?.db || null;
       }
     }
-    // Dedicated Firebase RTDB folder for every HTML module so users and data never collide across modules
-    const MODULE_FOLDERS = {
-      delivery: 'Bill_Management_System',
-      office: 'Office_Bill_Management',
-      conveyance: 'Conveyance_Bill_System',
-      bank: 'Bank_Deposit_Portal',
-      depot: 'Depot_Management_System',
-      attendance: 'Attendance',
-      damage: 'Damage_Repacking',
-      dcc: 'DCC_Application',
-      honorarium: 'Doctor_Honorarium',
-      transport: 'Transport_Bill',
-    };
-    const MODULE_FOLDER_SET = new Set(Object.values(MODULE_FOLDERS));
-    const NODE_TO_FOLDER_MAP = {
-      // Bill Management System (Delivery Bill, IOU, TopSheets, Users, OnlineUsers)
-      Bills: 'Bill_Management_System/Bills',
-      IOU_List: 'Bill_Management_System/IOU_List',
-      TopSheets: 'Bill_Management_System/TopSheets',
-      Users: 'Bill_Management_System/Users',
-      OnlineUsers: 'Bill_Management_System/OnlineUsers',
-      // Monico Pharma - Bill Management (Office Bills)
-      lunchBills: 'Office_Bill_Management/lunchBills',
-      cleanBills: 'Office_Bill_Management/cleanBills',
-      dinnerBills: 'Office_Bill_Management/dinnerBills',
-      hsabBills: 'Office_Bill_Management/hsabBills',
-      // MONICO PHARMA LTD- System (Conveyance Bill — exact HTML nodes: bills, ious, locations)
-      convBills: 'Conveyance_Bill_System/bills',
-      convIous: 'Conveyance_Bill_System/ious',
-      convLocations: 'Conveyance_Bill_System/locations',
-      convTypes: 'Conveyance_Bill_System/convTypes',
-      convSettings: 'Conveyance_Bill_System/convSettings',
-      // Bank Deposit Portal | Monico Pharma (exact HTML nodes: banks, bankDeposits)
-      banks: 'Bank_Deposit_Portal/banks',
-      bankDeposits: 'Bank_Deposit_Portal/bankDeposits',
-      // Depot Management System (exact HTML nodes: bills, categories, particulars, reportEntries, reports, topSheets, uploads)
-      bills: 'Depot_Management_System/bills',
-      categories: 'Depot_Management_System/categories',
-      particulars: 'Depot_Management_System/particulars',
-      reportEntries: 'Depot_Management_System/reportEntries',
-      reports: 'Depot_Management_System/reports',
-      topSheets: 'Depot_Management_System/topSheets',
-      uploads: 'Depot_Management_System/uploads',
-      // Additional AccuDesk module nodes
-      attendanceRecords: 'Attendance/attendanceRecords',
-      damageRepackings: 'Damage_Repacking/damageRepackings',
-      dccApplications: 'DCC_Application/dccApplications',
-      doctorHonorariums: 'Doctor_Honorarium/doctorHonorariums',
-      transportBills: 'Transport_Bill/transportBills',
-    };
-    function mapToModuleFolder(path) {
-      const clean = String(path || '').replace(/^\/+/, '');
-      if (!clean || clean.startsWith('.info')) return clean;
-      if (clean.startsWith('DepotsData/')) {
-        const parts = clean.split('/');
-        if (parts.length >= 3) {
-          const depotSeg = parts[1];
-          const rest = parts.slice(2).join('/');
-          return `DepotsData/${depotSeg}/${mapToModuleFolder(rest)}`;
-        }
-        return clean;
-      }
-      const slash = clean.indexOf('/');
-      const first = slash >= 0 ? clean.slice(0, slash) : clean;
-      if (MODULE_FOLDER_SET.has(first)) return clean;
-      const mapped = NODE_TO_FOLDER_MAP[first];
-      if (!mapped) return clean;
-      return slash >= 0 ? `${mapped}${clean.slice(slash)}` : mapped;
-    }
     function scopePrefixForDepot(depot = getActiveDepot(), allDepots = state.depots) {
       if (!depot || isDefaultDepot(depot)) return '';
       const depUrl = normalizeDbUrl(depot.databaseUrl || MASTER_RTDB_URL);
@@ -1049,32 +980,26 @@
     }
     function scopedPathFor(depot, path, allDepots = state.depots) {
       const clean = String(path || '').replace(/^\/+/, '');
-      if (!clean || clean.startsWith('.info')) return clean;
-      if (clean.startsWith('DepotsData/')) return mapToModuleFolder(clean);
-      const foldered = mapToModuleFolder(clean);
+      if (!clean || clean.startsWith('.info') || clean.startsWith('DepotsData/')) return clean;
       const prefix = scopePrefixForDepot(depot, allDepots);
-      return prefix ? `${prefix}/${foldered}` : foldered;
+      return prefix ? `${prefix}/${clean}` : clean;
     }
     function scopedPath(path) {
       return scopedPathFor(getActiveDepot(), path, state.depots);
     }
     function scopedModulePath(mod, path, depot = getActiveDepot()) {
       const clean = String(path || '').replace(/^\/+/, '');
-      if (!clean || clean.startsWith('.info')) return clean;
-      if (clean.startsWith('DepotsData/')) return clean;
-      const modFolder = MODULE_FOLDERS[mod] || '';
-      const first = clean.split('/')[0];
-      const foldered = (modFolder && !MODULE_FOLDER_SET.has(first)) ? `${modFolder}/${clean}` : clean;
-      if (!depot || isDefaultDepot(depot)) return foldered;
+      if (!clean || clean.startsWith('.info') || clean.startsWith('DepotsData/')) return clean;
+      if (!depot || isDefaultDepot(depot)) return clean;
       const mUrl = getModuleDbUrl(mod, depot);
       const list = Array.isArray(state.depots) && state.depots.length ? state.depots : [depot];
       const fieldMap = { attendance: 'attendanceDbUrl', damage: 'damageDbUrl', dcc: 'dccDbUrl', honorarium: 'honorariumDbUrl' };
       const f = fieldMap[mod];
       const shareCount = list.filter(d => normalizeDbUrl((f && d[f]) || d.databaseUrl || MASTER_RTDB_URL) === mUrl).length;
       if (mUrl === MASTER_RTDB_URL || shareCount >= 2) {
-        return `DepotsData/${sanitizeKey(depot.id || depot.code || depot.name || 'depot')}/${foldered}`;
+        return `DepotsData/${sanitizeKey(depot.id || depot.code || depot.name || 'depot')}/${clean}`;
       }
-      return foldered;
+      return clean;
     }
     function getModuleDbUrl(mod, depot = getActiveDepot()) {
       const fieldMap = {
@@ -1837,7 +1762,7 @@
     async function findUserCrossDepot(rawQuery) {
       const q = String(rawQuery || '').trim();
       if (!q) return null;
-      // 1. Master Users (System Admin KS, Power Admins, and legacy root entries)
+      // 1. Master Users (includes default Kushtia & KS if saved)
       try {
         const mUsers = await fetchUsersMap();
         const hit1 = findUserInMap(mUsers, q, DEFAULT_DEPOT);
@@ -1849,25 +1774,15 @@
         const hit2 = findUserInMap(dirUsers, q, null);
         if (hit2) return hit2;
       } catch {}
-      // 3. Each active depot's own Bill_Management_System/Users folder (scoped per depot on shared DBs)
+      // 3. Each active non-default depot's own scoped Users node
       try {
         const depots = await fetchDepotsList();
-        for (const d of depots.filter(x => x.isActive !== false)) {
+        for (const d of depots.filter(x => x.isActive !== false && !isDefaultDepot(x))) {
           try {
             const dUsers = await rtdbGetAt(d.databaseUrl, scopedPathFor(d, 'Users', depots), 5000);
             const hit3 = findUserInMap(dUsers, q, d);
             if (hit3) return hit3;
           } catch {}
-          // Read-only fallback for pre-migration depot accounts
-          if (!isDefaultDepot(d)) {
-            try {
-              const pfx = scopePrefixForDepot(d, depots);
-              const legacyPath = pfx ? `${pfx}/Users` : 'Users';
-              const lUsers = await rtdbGetAt(d.databaseUrl, legacyPath, 4000);
-              const hitLegacy = findUserInMap(lUsers, q, d);
-              if (hitLegacy) return hitLegacy;
-            } catch {}
-          }
         }
       } catch {}
       // 4. Bootstrap System Admin KS (salted SHA-256 hash only)
@@ -1978,7 +1893,7 @@
             setTimeout(() => {
               try {
                 const targetDepot = resolveDepotForUser(u, state.depots);
-                rtdbUpdateAt(targetDepot.databaseUrl, scopedPathFor(targetDepot, 'Users/' + u.key), { passwordHash: hashed }).catch(() => {});
+                rtdbUpdateAt(targetDepot.databaseUrl, 'Users/' + u.key, { passwordHash: hashed }).catch(() => {});
               } catch {}
             }, 200);
           }
@@ -2047,6 +1962,7 @@
         } else {
           await rtdbUpdate('Users/' + state.currentUser.key, patch);
           masterUpdate('UserDirectory/' + state.currentUser.key, patch).catch(() => {});
+          if (isDefaultDepot(getActiveDepot())) masterUpdate('Users/' + state.currentUser.key, patch).catch(() => {});
         }
         closeModal();
         toast('Password updated');
@@ -2251,7 +2167,7 @@
         ];
         const results = await Promise.all(
           nodes.map(n =>
-            fetchJsonWithTimeout(safeJsonUrl(scopedPath(n)), 8000)
+            fetchJsonWithTimeout(safeJsonUrl(n), 8000)
               .then(val => ({ ok: true, val }))
               .catch(() => ({ ok: false, val: null }))
           )
@@ -4148,6 +4064,10 @@
         else await rtdbSet('Users/' + key, userObj);
         if (ek) masterUpdate('UserDirectory/' + key, userObj).catch(() => {});
         else masterSet('UserDirectory/' + key, userObj).catch(() => {});
+        if (isDefaultDepot(dep)) {
+          if (ek) masterUpdate('Users/' + key, userObj).catch(() => {});
+          else masterSet('Users/' + key, userObj).catch(() => {});
+        }
         state.users[key] = { ...(state.users[key] || {}), ...userObj };
         if (state.depotUserFilterId === dep.id) state.depotUsersMap[key] = state.users[key];
         state.editingUserKey = null;
@@ -4158,8 +4078,10 @@
     async function toggleUserActive(k, active) {
       if (k === SYSTEM_ADMIN_KEY) { toast('System Admin cannot be modified here', true); return; }
       try {
+        const dep = getActiveDepot();
         await rtdbUpdate('Users/' + k, { isActive: active });
         masterUpdate('UserDirectory/' + k, { isActive: active }).catch(() => {});
+        if (isDefaultDepot(dep)) masterUpdate('Users/' + k, { isActive: active }).catch(() => {});
         if (state.users[k]) state.users[k].isActive = active;
         if (state.depotUsersMap[k]) state.depotUsersMap[k].isActive = active;
         render();
@@ -4170,8 +4092,10 @@
       if (k === SYSTEM_ADMIN_KEY) { toast('System Admin cannot be deleted', true); return; }
       if (!confirm('Permanently delete this user?')) return;
       try {
+        const dep = getActiveDepot();
         await rtdbRemove('Users/' + k);
         masterRemove('UserDirectory/' + k).catch(() => {});
+        if (isDefaultDepot(dep)) masterRemove('Users/' + k).catch(() => {});
         delete state.users[k];
         delete state.depotUsersMap[k];
         if (state.editingUserKey === k) state.editingUserKey = null;
@@ -4707,6 +4631,10 @@
         else await rtdbSetAt(target.databaseUrl, uPath, userObj);
         if (ek) masterUpdate('UserDirectory/' + key, userObj).catch(() => {});
         else masterSet('UserDirectory/' + key, userObj).catch(() => {});
+        if (isDefaultDepot(target)) {
+          if (ek) masterUpdate('Users/' + key, userObj).catch(() => {});
+          else masterSet('Users/' + key, userObj).catch(() => {});
+        }
         state.depotUsersMap[key] = { ...(state.depotUsersMap[key] || {}), ...userObj };
         if (state.activeDepotId === target.id) state.users[key] = state.depotUsersMap[key];
         state.editingDepotUserKey = null;
@@ -4725,6 +4653,7 @@
       try {
         await rtdbUpdateAt(target.databaseUrl, uPath, { isActive: active });
         masterUpdate('UserDirectory/' + k, { isActive: active }).catch(() => {});
+        if (isDefaultDepot(target)) masterUpdate('Users/' + k, { isActive: active }).catch(() => {});
         if (state.depotUsersMap[k]) state.depotUsersMap[k].isActive = active;
         if (state.activeDepotId === target.id && state.users[k]) state.users[k].isActive = active;
         render();
@@ -4741,6 +4670,7 @@
       try {
         await rtdbRemoveAt(target.databaseUrl, uPath);
         masterRemove('UserDirectory/' + k).catch(() => {});
+        if (isDefaultDepot(target)) masterRemove('Users/' + k).catch(() => {});
         delete state.depotUsersMap[k];
         if (state.activeDepotId === target.id) delete state.users[k];
         if (state.editingDepotUserKey === k) state.editingDepotUserKey = null;
@@ -5260,7 +5190,7 @@
         <div class="kpi" style="border-left-color:#D97706;cursor:pointer;" onclick="goTab('office_dinner')"><div class="lbl">Dinner Bills (${state.dinnerBills.length})</div><div class="val">৳${money(dt)}</div></div>
         <div class="kpi" style="border-left-color:#0891B2;cursor:pointer;" onclick="goTab('office_hsab')"><div class="lbl">Holiday Duty (${state.hsabBills.length})</div><div class="val">৳${money(ht)}</div></div>
       </div>
-      <div class="card"><h3>Total Office Spend: <span class="mono">৳${money(lt+ct+dt+ht)}</span></h3><p style="font-size:13px;color:#64748B;">Synced live with Android app in Firebase folder <span class="mono">Office_Bill_Management</span>.</p></div>`;
+      <div class="card"><h3>Total Office Spend: <span class="mono">৳${money(lt+ct+dt+ht)}</span></h3><p style="font-size:13px;color:#64748B;">Synced live with Android app via Firebase <span class="mono">bill-managment-system-9eb4b</span>.</p></div>`;
     }
 
     function updateLunchLive() {
@@ -5333,9 +5263,8 @@
       const rate = Number(document.getElementById('lnRate').value || 60);
       const working = Math.max(0, total - fri - govt - oth - lv);
       const payload = {
-        type: 'lunch',
         name: document.getElementById('lnName').value, month: monthFullShort(ym), date: document.getElementById('lnDate').value || todayIso(),
-        totalDays: total, total, friday: fri, govtHoliday: govt, othersHoliday: oth, leave: lv, working, rate, amount: working * rate,
+        totalDays: total, friday: fri, govtHoliday: govt, othersHoliday: oth, leave: lv, working, rate, amount: working * rate,
         remarks: document.getElementById('lnRem').value.trim(), timestamp: state.editingLunch?.timestamp || Date.now()
       };
       try {
@@ -5386,7 +5315,6 @@
       const ed = state.editingCleaning;
       const bn = ed ? ed.billNo : genCleaningSerial(date);
       const payload = {
-        type: 'clean',
         billNo: bn, name: document.getElementById('clName').value, designation: document.getElementById('clDes').value,
         date, month: monthFullShort(date.slice(0,7)), amount: Number(document.getElementById('clAmt').value || 0),
         remarks: document.getElementById('clRem').value.trim(), timestamp: ed?.timestamp || Date.now()
@@ -5447,7 +5375,6 @@
       const cost = Number(document.getElementById('dnCost').value || 0);
       const ed = state.editingDinner;
       const payload = {
-        type: 'dinner',
         name: document.getElementById('dnName').value, date: document.getElementById('dnDate').value || todayIso(),
         location: document.getElementById('dnLoc').value.trim(), purpose: document.getElementById('dnPur').value.trim(),
         persons, cost, total: persons * cost, remarks: document.getElementById('dnRem').value.trim(), timestamp: ed?.timestamp || Date.now()
@@ -5514,7 +5441,6 @@
       const ed = state.editingHsab;
       const bn = ed ? ed.billNo : genHsabSerial(date);
       const payload = {
-        type: 'hsab',
         billNo: bn, name: document.getElementById('hsName').value, designation: document.getElementById('hsDes').value,
         department: 'Distribution', date, month: monthFullShort(date.slice(0,7)),
         rows: [{ date: document.getElementById('hsHDate').value, holidayName: document.getElementById('hsHName').value, history: document.getElementById('hsHist').value, rate, days, total: rate * days }],
@@ -9118,14 +9044,13 @@
       const u = state.currentUser;
       if (!u || !u.key) return;
       const tasks = [];
-      const onlinePath = scopedPath('OnlineUsers/' + u.key);
       if (db) {
         try {
-          tasks.push(withTimeout(db.ref(onlinePath).remove(), 350, 'Presence timeout').catch(() => {}));
+          tasks.push(withTimeout(db.ref('OnlineUsers/' + u.key).remove(), 350, 'Presence timeout').catch(() => {}));
         } catch {}
       }
       try {
-        tasks.push(fetch(safeJsonUrl(onlinePath), {
+        tasks.push(fetch(`${RTDB_URL}/OnlineUsers/${encodeURIComponent(u.key)}.json`, {
           method: 'DELETE',
           keepalive: true,
         }).catch(() => {}));
@@ -9135,7 +9060,7 @@
     window.addEventListener('beforeunload', () => {
       if (state.currentUser && state.currentUser.key) {
         try {
-          fetch(safeJsonUrl(scopedPath('OnlineUsers/' + state.currentUser.key)), {
+          fetch(`${RTDB_URL}/OnlineUsers/${encodeURIComponent(state.currentUser.key)}.json`, {
             method: 'DELETE',
             keepalive: true,
           }).catch(() => {});
