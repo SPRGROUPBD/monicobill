@@ -77,6 +77,22 @@ object Formatters {
     return if (p.size == 3 && p[0].length == 4) "${p[2]}-${p[1]}-${p[0]}" else ds
   }
 
+  fun toIsoDate(ds: String): String {
+    val s = ds.trim()
+    if (s.isBlank()) return ""
+    val mIso = Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})").find(s)
+    if (mIso != null) {
+      val (y, m, d) = mIso.destructured
+      return "${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}"
+    }
+    val mDmy = Regex("^(\\d{1,2})[-/.](\\d{1,2})[-/.](\\d{4})$").find(s)
+    if (mDmy != null) {
+      val (d, m, y) = mDmy.destructured
+      return "${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}"
+    }
+    return s
+  }
+
   fun extractYearMonth(dateStr: String): Pair<String, String> {
     if (dateStr.isBlank()) {
       val cur = currentMonthIso().split("-")

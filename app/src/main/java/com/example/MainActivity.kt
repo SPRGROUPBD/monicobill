@@ -544,8 +544,9 @@ private fun AuthenticatedShell(
                 state = state,
                 onSubmit = vm::submitDeliveryBill,
                 onCancelEdit = {
+                  val wasApproved = state.editingBill?.status == "green"
                   vm.cancelBillEdit()
-                  vm.selectTab(AppTab.DELIVERY_HISTORY)
+                  vm.selectTab(if (wasApproved) AppTab.DELIVERY_APPROVED else AppTab.DELIVERY_HISTORY)
                 },
               )
               AppTab.DELIVERY_HISTORY -> DeliveryHistoryScreen(

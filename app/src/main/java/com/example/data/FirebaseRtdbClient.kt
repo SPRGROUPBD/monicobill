@@ -39,11 +39,91 @@ class FirebaseRtdbClient(
     return true
   }
 
+  companion object {
+    val MODULE_FOLDERS: Map<String, String> = mapOf(
+      "delivery" to "Bill_Management_System",
+      "office" to "Office_Bill_Management",
+      "conveyance" to "Conveyance_Bill_System",
+      "bank" to "Bank_Deposit_Portal",
+      "depot" to "Depot_Management_System",
+      "attendance" to "Attendance",
+      "damage" to "Damage_Repacking",
+      "dcc" to "DCC_Application",
+      "honorarium" to "Doctor_Honorarium",
+      "transport" to "Transport_Bill",
+    )
+
+    private val MODULE_FOLDER_SET: Set<String> = MODULE_FOLDERS.values.toSet()
+
+    val NODE_TO_FOLDER_MAP: Map<String, String> = mapOf(
+      // Bill Management System (Delivery Bill, IOU, TopSheets, Users, OnlineUsers)
+      "Bills" to "Bill_Management_System/Bills",
+      "IOU_List" to "Bill_Management_System/IOU_List",
+      "TopSheets" to "Bill_Management_System/TopSheets",
+      "Users" to "Bill_Management_System/Users",
+      "OnlineUsers" to "Bill_Management_System/OnlineUsers",
+      // Monico Pharma - Bill Management (Office Bills)
+      "lunchBills" to "Office_Bill_Management/lunchBills",
+      "cleanBills" to "Office_Bill_Management/cleanBills",
+      "dinnerBills" to "Office_Bill_Management/dinnerBills",
+      "hsabBills" to "Office_Bill_Management/hsabBills",
+      // MONICO PHARMA LTD- System (Conveyance Bill — exact HTML nodes: bills, ious, locations)
+      "convBills" to "Conveyance_Bill_System/bills",
+      "convIous" to "Conveyance_Bill_System/ious",
+      "convLocations" to "Conveyance_Bill_System/locations",
+      "convTypes" to "Conveyance_Bill_System/convTypes",
+      "convSettings" to "Conveyance_Bill_System/convSettings",
+      // Bank Deposit Portal | Monico Pharma (exact HTML nodes: banks, bankDeposits)
+      "banks" to "Bank_Deposit_Portal/banks",
+      "bankDeposits" to "Bank_Deposit_Portal/bankDeposits",
+      // Depot Management System (exact HTML nodes: bills, categories, particulars, reportEntries, reports, topSheets, uploads)
+      "bills" to "Depot_Management_System/bills",
+      "categories" to "Depot_Management_System/categories",
+      "particulars" to "Depot_Management_System/particulars",
+      "reportEntries" to "Depot_Management_System/reportEntries",
+      "reports" to "Depot_Management_System/reports",
+      "topSheets" to "Depot_Management_System/topSheets",
+      "uploads" to "Depot_Management_System/uploads",
+      // Additional AccuDesk module nodes
+      "attendanceRecords" to "Attendance/attendanceRecords",
+      "damageRepackings" to "Damage_Repacking/damageRepackings",
+      "dccApplications" to "DCC_Application/dccApplications",
+      "doctorHonorariums" to "Doctor_Honorarium/doctorHonorariums",
+      "transportBills" to "Transport_Bill/transportBills",
+    )
+
+    fun mapToModuleFolder(path: String): String {
+      val clean = path.trim('/')
+      if (clean.isEmpty() || clean.startsWith(".info")) return clean
+      if (clean.startsWith("DepotsData/")) {
+        val parts = clean.split("/", limit = 3)
+        return if (parts.size == 3) {
+          "DepotsData/${parts[1]}/${mapToModuleFolder(parts[2])}"
+        } else clean
+      }
+      val slash = clean.indexOf('/')
+      val first = if (slash >= 0) clean.substring(0, slash) else clean
+      if (first in MODULE_FOLDER_SET) return clean
+      val mapped = NODE_TO_FOLDER_MAP[first] ?: return clean
+      return if (slash >= 0) mapped + clean.substring(slash) else mapped
+    }
+  }
+
+  fun mapModulePath(module: String, path: String): String {
+    val clean = path.trim('/')
+    if (clean.isEmpty() || clean.startsWith(".info") || clean.startsWith("DepotsData/")) return clean
+    val modFolder = MODULE_FOLDERS[module].orEmpty()
+    val first = clean.substringBefore('/')
+    return if (modFolder.isNotEmpty() && first !in MODULE_FOLDER_SET) "$modFolder/$clean" else clean
+  }
+
   fun scopedPath(path: String): String {
     val cleanPath = path.trim('/')
+    if (cleanPath.isEmpty()) return depotScopePrefix.trim('/')
+    val foldered = mapToModuleFolder(cleanPath)
     val prefix = depotScopePrefix.trim('/')
-    if (prefix.isEmpty()) return cleanPath
-    return if (cleanPath.isEmpty()) prefix else "$prefix/$cleanPath"
+    if (prefix.isEmpty() || foldered.startsWith("DepotsData/")) return foldered
+    return "$prefix/$foldered"
   }
 
   fun resetToMaster() {
@@ -242,10 +322,12 @@ class FirebaseRtdbClient(
 
   private fun applyScopeIfNeeded(cleanUrl: String, path: String, isMaster: Boolean): String {
     val cleanPath = path.trim('/')
-    if (isMaster || depotScopePrefix.isEmpty()) return cleanPath
-    if (cleanUrl != activeBaseUrl) return cleanPath
-    if (cleanPath.startsWith("DepotsData/")) return cleanPath
-    return if (cleanPath.isEmpty()) depotScopePrefix else "$depotScopePrefix/$cleanPath"
+    if (isMaster) return cleanPath
+    val foldered = mapToModuleFolder(cleanPath)
+    if (depotScopePrefix.isEmpty()) return foldered
+    if (cleanUrl != activeBaseUrl) return foldered
+    if (foldered.startsWith("DepotsData/")) return foldered
+    return if (foldered.isEmpty()) depotScopePrefix else "$depotScopePrefix/$foldered"
   }
 
   suspend fun getRawAtUrl(rootUrl: String, path: String, isMaster: Boolean = false): Result<String> = withContext(Dispatchers.IO) {

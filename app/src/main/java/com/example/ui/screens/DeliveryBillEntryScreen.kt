@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -99,14 +100,14 @@ fun DeliveryBillEntryScreen(
   var qDa by remember { mutableStateOf("") }
   var validationError by remember { mutableStateOf<String?>(null) }
 
-  LaunchedEffect(editing?.id, prefillIou?.id) {
+  LaunchedEffect(editing, prefillIou) {
     when {
       editing != null -> {
         daName = editing.daName
         depot = editing.depot
-        depDate = editing.depDate.ifBlank { Formatters.todayIso() }
-        retDate = editing.retDate.ifBlank { Formatters.todayIso() }
-        submitDate = editing.effectiveDate.ifBlank { Formatters.todayIso() }
+        depDate = Formatters.toIsoDate(editing.depDate).ifBlank { Formatters.todayIso() }
+        retDate = Formatters.toIsoDate(editing.retDate).ifBlank { Formatters.todayIso() }
+        submitDate = Formatters.toIsoDate(editing.effectiveDate).ifBlank { Formatters.todayIso() }
         route = editing.route
         mpo = editing.mpo
         summaryNo = editing.summaryNo
@@ -118,7 +119,14 @@ fun DeliveryBillEntryScreen(
         iouId = editing.iouId
         iouAmount = editing.iouAmount
         expenses.clear()
-        expenses.addAll(editing.expenses)
+        expenses.addAll(
+          editing.expenses.map { ex ->
+            ex.copy(
+              date = Formatters.toIsoDate(ex.date).ifBlank { Formatters.toIsoDate(editing.depDate).ifBlank { Formatters.todayIso() } },
+              mode = ex.mode.ifBlank { "Rickshaw" },
+            )
+          }
+        )
       }
       prefillIou != null -> {
         daName = curUser.name
@@ -149,6 +157,8 @@ fun DeliveryBillEntryScreen(
   val netTotal = expenses.sumOf { it.net }
   val costPct = if (invD > 0) (netTotal / invD) * 100.0 else 0.0
 
+  val showDedCol = isEditingApproved || (editing != null && curUser.role != UserRole.USER)
+
   fun buildBill(status: String): DeliveryBill {
     val targetStatus = if (isEditingApproved) "green" else status
     return DeliveryBill(
@@ -169,9 +179,9 @@ fun DeliveryBillEntryScreen(
       soldVal = soldD,
       invoiceQty = invoiceQty.toIntOrNull() ?: 0,
       bundleQty = bundleQty.toIntOrNull() ?: 0,
-      totalAmount = if (isEditingApproved) netTotal else grossTotal,
+      totalAmount = if (showDedCol) netTotal else grossTotal,
       originalAmount = grossTotal,
-      deduction = if (isEditingApproved) dedTotal else 0.0,
+      deduction = if (showDedCol) dedTotal else 0.0,
       status = targetStatus,
       iouId = iouId,
       iouAmount = iouAmount,
@@ -303,10 +313,35 @@ fun DeliveryBillEntryScreen(
     }
 
     item {
-      SectionHeader("Expense Rows (${expenses.size})", Icons.Rounded.Add, NavyPrimary)
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Box(modifier = Modifier.weight(1f)) {
+          SectionHeader("Expense Rows (${expenses.size})", Icons.Rounded.Add, NavyPrimary)
+        }
+        OutlinedButton(
+          onClick = {
+            expenses.add(ExpenseItem(date = depDate, from = "", to = "", mode = "Rickshaw", amount = 0.0, da = 0.0, deduction = 0.0))
+          },
+        ) {
+          Icon(Icons.Rounded.Add, contentDescription = "Add empty row", modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("+ Row")
+        }
+      }
+    }
+
+    if (expenses.isEmpty()) {
+      item {
+        Text(
+          "No expense rows yet. Use Quick Expense Entry or tap + Row to add.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+        )
+      }
     }
 
     itemsIndexed(expenses) { idx, item ->
+      val isRowDa = item.mode == "Daily Allowance"
       Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -315,18 +350,60 @@ fun DeliveryBillEntryScreen(
       ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("#${idx + 1} • ${item.mode} (${Formatters.fmtDateShort(item.date)})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text("#${idx + 1} • ${item.mode}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             IconButton(onClick = { expenses.removeAt(idx) }) {
               Icon(Icons.Rounded.Delete, contentDescription = "Remove row", tint = CrimsonErr, modifier = Modifier.size(18.dp))
             }
           }
-          Text(
-            if (item.mode == "Daily Allowance") "Daily Allowance: ৳${Formatters.fmtMoney(item.da)}"
-            else "${item.from} → ${item.to}  •  Amount: ৳${Formatters.fmtMoney(item.amount)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          if (isEditingApproved) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DatePickerField("Date", item.date.ifBlank { depDate }, { expenses[idx] = item.copy(date = it) }, Modifier.weight(1f))
+            DropdownField("Mode", item.mode, EXPENSE_MODES, { newMode ->
+              expenses[idx] = if (newMode == "Daily Allowance") {
+                item.copy(mode = newMode, from = "", to = "", amount = 0.0)
+              } else {
+                item.copy(mode = newMode, da = 0.0)
+              }
+            }, Modifier.weight(1f))
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = item.from,
+              onValueChange = { expenses[idx] = item.copy(from = it) },
+              enabled = !isRowDa,
+              label = { Text("From") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              value = item.to,
+              onValueChange = { expenses[idx] = item.copy(to = it) },
+              enabled = !isRowDa,
+              label = { Text("To") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = if (item.amount == 0.0) "" else item.amount.toString(),
+              onValueChange = { v -> expenses[idx] = item.copy(amount = v.toDoubleOrNull() ?: 0.0) },
+              enabled = !isRowDa,
+              label = { Text("Amount") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              value = if (item.da == 0.0) "" else item.da.toString(),
+              onValueChange = { v -> expenses[idx] = item.copy(da = v.toDoubleOrNull() ?: 0.0) },
+              enabled = isRowDa,
+              label = { Text("DA Exp") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          if (showDedCol) {
             OutlinedTextField(
               value = if (item.deduction == 0.0) "" else item.deduction.toString(),
               onValueChange = { v ->
@@ -352,10 +429,10 @@ fun DeliveryBillEntryScreen(
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Grand Total", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("৳${Formatters.fmtMoney(if (isEditingApproved) netTotal else grossTotal)}", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMonoFamily), color = NavyPrimary, fontWeight = FontWeight.Bold)
+            Text(if (showDedCol) "Payable Total" else "Grand Total", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("৳${Formatters.fmtMoney(if (showDedCol) netTotal else grossTotal)}", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMonoFamily), color = NavyPrimary, fontWeight = FontWeight.Bold)
           }
-          if (isEditingApproved) {
+          if (showDedCol) {
             Text("Total Deduction: ৳${Formatters.fmtMoney(dedTotal)}", style = MaterialTheme.typography.bodySmall, color = CrimsonErr, fontWeight = FontWeight.SemiBold)
           }
           Text("Cost %: ${String.format("%.2f%%", costPct)}  •  IOU: ৳${Formatters.fmtMoney(iouAmount)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)

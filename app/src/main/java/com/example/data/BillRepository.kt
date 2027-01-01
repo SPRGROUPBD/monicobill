@@ -338,6 +338,9 @@ class BillRepository(
   fun moduleDbUrl(module: String): String =
     session.loadModuleDbUrl(module).ifBlank { client.activeBaseUrl }
 
+  private fun modPath(module: String, path: String): String =
+    client.mapModulePath(module, path)
+
   private fun parseDepot(key: String, o: JSONObject) = DepotConfig(
     id = o.optString("id", key).ifBlank { key },
     companyId = o.optString("companyId", FirebaseConfig.DEFAULT_COMPANY_ID).ifBlank { FirebaseConfig.DEFAULT_COMPANY_ID },
@@ -403,13 +406,19 @@ class BillRepository(
       val dirUsers = client.getMasterObject("UserDirectory").getOrNull()
       matchUserInObject(dirUsers, q, null)?.let { return@runCatching it }
 
-      // 3. Check each active depot's own Users node (scoped if sharing DB)
+      // 3. Check each active depot's own Bill_Management_System/Users folder (scoped if sharing DB)
       val depots = fetchDepots().getOrDefault(listOf(FirebaseConfig.defaultDepot()))
-      for (d in depots.filter { it.isActive && !it.isDefault }) {
+      for (d in depots.filter { it.isActive }) {
         val scope = scopePrefixForDepot(d, depots)
-        val path = if (scope.isBlank()) "Users" else "$scope/Users"
+        val path = if (scope.isBlank()) "Bill_Management_System/Users" else "$scope/Bill_Management_System/Users"
         val depotUsers = client.getObjectAtUrl(d.databaseUrl, path).getOrNull()
         matchUserInObject(depotUsers, q, d)?.let { return@runCatching it }
+        // Read-only fallback for pre-migration non-default depot users
+        if (!d.isDefault) {
+          val legacyPath = if (scope.isBlank()) "Users" else "$scope/Users"
+          val legacyUsers = client.getObjectAtUrl(d.databaseUrl, legacyPath, isMaster = true).getOrNull()
+          matchUserInObject(legacyUsers, q, d)?.let { return@runCatching it }
+        }
       }
 
       // 4. Bootstrap System Admin KS (salted SHA-256 hash only; no raw password literal)
@@ -636,10 +645,6 @@ class BillRepository(
       } else {
         client.patchMasterObject("UserDirectory/$key", obj)
       }
-      if (depot.isDefault) {
-        if (existingKey.isNullOrBlank()) client.putMasterObject("Users/$key", obj)
-        else client.patchMasterObject("Users/$key", obj)
-      }
     }
     return writeRes
   }
@@ -727,7 +732,6 @@ class BillRepository(
     val res = client.patchObjectAtUrl(depot.databaseUrl, path, patch)
     if (res.isSuccess) {
       client.patchMasterObject("UserDirectory/$userKey", patch)
-      if (depot.isDefault) client.patchMasterObject("Users/$userKey", patch)
     }
     return res
   }
@@ -741,7 +745,6 @@ class BillRepository(
     val res = client.deleteAtUrl(depot.databaseUrl, path)
     if (res.isSuccess) {
       client.deleteMaster("UserDirectory/$userKey")
-      if (depot.isDefault) client.deleteMaster("Users/$userKey")
     }
     return res
   }
@@ -1390,21 +1393,48 @@ class BillRepository(
             val bid = bIds.next()
             val b = daObj.optJSONObject(bid) ?: continue
             val exps = mutableListOf<ExpenseItem>()
+            fun addExpenseObj(e: JSONObject) {
+              val rawAmt = e.optDouble("amount", Double.NaN)
+              val amt = if (rawAmt.isNaN()) e.optString("amount").toDoubleOrNull() ?: 0.0 else rawAmt
+              val rawDa = e.optDouble("da", Double.NaN)
+              val da = if (rawDa.isNaN()) e.optString("da").toDoubleOrNull() ?: 0.0 else rawDa
+              val rawDed = e.optDouble("deduction", Double.NaN)
+              val ded = if (rawDed.isNaN()) e.optString("deduction").toDoubleOrNull() ?: 0.0 else rawDed
+              val mode = e.optString("mode", "Rickshaw").ifBlank { "Rickshaw" }
+              val dateIso = Formatters.toIsoDate(e.optString("date"))
+              val from = e.optString("from")
+              val to = e.optString("to")
+              if (dateIso.isNotBlank() || from.isNotBlank() || to.isNotBlank() || amt != 0.0 || da != 0.0 || ded != 0.0) {
+                exps.add(
+                  ExpenseItem(
+                    date = dateIso,
+                    from = from,
+                    to = to,
+                    mode = mode,
+                    amount = amt,
+                    da = da,
+                    deduction = ded,
+                  )
+                )
+              }
+            }
             val arr = b.optJSONArray("expenses")
             if (arr != null) {
               for (i in 0 until arr.length()) {
                 val e = arr.optJSONObject(i) ?: continue
-                exps.add(
-                  ExpenseItem(
-                    date = e.optString("date"),
-                    from = e.optString("from"),
-                    to = e.optString("to"),
-                    mode = e.optString("mode", "Rickshaw"),
-                    amount = e.optDouble("amount", 0.0),
-                    da = e.optDouble("da", 0.0),
-                    deduction = e.optDouble("deduction", 0.0),
-                  )
-                )
+                addExpenseObj(e)
+              }
+            } else {
+              val expObj = b.optJSONObject("expenses")
+              if (expObj != null) {
+                val keys = mutableListOf<String>()
+                val it = expObj.keys()
+                while (it.hasNext()) keys.add(it.next())
+                keys.sortWith(compareBy({ it.toIntOrNull() ?: Int.MAX_VALUE }, { it }))
+                for (k in keys) {
+                  val e = expObj.optJSONObject(k) ?: continue
+                  addExpenseObj(e)
+                }
               }
             }
             list.add(
@@ -2265,7 +2295,7 @@ class BillRepository(
 
   suspend fun fetchAttModuleData(): Result<AttModuleSnapshot> = runCatching {
     val db = moduleDbUrl("attendance")
-    val cfgObj = client.getObjectAtUrl(db, "config").getOrNull()
+    val cfgObj = client.getObjectAtUrl(db, modPath("attendance", "config")).getOrNull()
     val config = if (cfgObj != null) {
       AttConfig(
         startTime = cfgObj.optString("startTime", "08:30"),
@@ -2275,7 +2305,7 @@ class BillRepository(
       )
     } else AttConfig()
 
-    val staffObj = client.getObjectAtUrl(db, "users").getOrNull()
+    val staffObj = client.getObjectAtUrl(db, modPath("attendance", "users")).getOrNull()
     val staffList = mutableListOf<AttStaffUser>()
     if (staffObj != null) {
       val keys = staffObj.keys()
@@ -2301,7 +2331,7 @@ class BillRepository(
       }
     }
 
-    val imgsObj = client.getObjectAtUrl(db, "userImages").getOrNull()
+    val imgsObj = client.getObjectAtUrl(db, modPath("attendance", "userImages")).getOrNull()
     val imgMap = mutableMapOf<String, String>()
     if (imgsObj != null) {
       val keys = imgsObj.keys()
@@ -2312,7 +2342,7 @@ class BillRepository(
       }
     }
 
-    val holObj = client.getObjectAtUrl(db, "holidays").getOrNull()
+    val holObj = client.getObjectAtUrl(db, modPath("attendance", "holidays")).getOrNull()
     val holidays = mutableListOf<AttHoliday>()
     if (holObj != null) {
       val keys = holObj.keys()
@@ -2324,7 +2354,7 @@ class BillRepository(
       }
     }
 
-    val sigObj = client.getObjectAtUrl(db, "signatures").getOrNull()
+    val sigObj = client.getObjectAtUrl(db, modPath("attendance", "signatures")).getOrNull()
     val sigMap = mutableMapOf<String, String>()
     if (sigObj != null) {
       val keys = sigObj.keys()
@@ -2335,7 +2365,7 @@ class BillRepository(
       }
     }
 
-    val attObj = client.getObjectAtUrl(db, "attendance").getOrNull()
+    val attObj = client.getObjectAtUrl(db, modPath("attendance", "attendance")).getOrNull()
     val attByDate = mutableMapOf<String, Map<String, AttDayRecord>>()
     if (attObj != null) {
       val dateKeys = attObj.keys()
@@ -2385,7 +2415,7 @@ class BillRepository(
       .put("inLocation", rec.inLocation)
       .put("outLocation", rec.outLocation)
     if (rec.image.isNotBlank()) obj.put("image", rec.image)
-    return client.putObjectAtUrl(db, "attendance/${rec.date}/${rec.uid}", obj)
+    return client.putObjectAtUrl(db, modPath("attendance", "attendance/${rec.date}/${rec.uid}"), obj)
   }
 
   suspend fun saveAttBulkDay(date: String, records: List<AttDayRecord>): Result<Unit> {
@@ -2402,20 +2432,20 @@ class BillRepository(
         .put("outLocation", rec.outLocation)
       dayPatch.put(rec.uid, obj)
     }
-    return client.patchObjectAtUrl(db, "attendance/$date", dayPatch)
+    return client.patchObjectAtUrl(db, modPath("attendance", "attendance/$date"), dayPatch)
   }
 
   suspend fun approveAttRecord(date: String, uid: String, approve: Boolean): Result<Unit> {
     val db = moduleDbUrl("attendance")
     return if (approve) {
-      client.patchObjectAtUrl(db, "attendance/$date/$uid", JSONObject().put("approved", true))
+      client.patchObjectAtUrl(db, modPath("attendance", "attendance/$date/$uid"), JSONObject().put("approved", true))
     } else {
-      client.deleteAtUrl(db, "attendance/$date/$uid")
+      client.deleteAtUrl(db, modPath("attendance", "attendance/$date/$uid"))
     }
   }
 
   suspend fun deleteAttRecord(date: String, uid: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("attendance"), "attendance/$date/$uid")
+    client.deleteAtUrl(moduleDbUrl("attendance"), modPath("attendance", "attendance/$date/$uid"))
 
   suspend fun saveAttStaff(staff: AttStaffUser, imageDataUrl: String? = null): Result<Unit> {
     val db = moduleDbUrl("attendance")
@@ -2432,9 +2462,9 @@ class BillRepository(
       .put("password", staff.password)
       .put("active", staff.active)
       .put("deactivatedAt", staff.deactivatedAt)
-    val res = client.putObjectAtUrl(db, "users/$uid", obj)
+    val res = client.putObjectAtUrl(db, modPath("attendance", "users/$uid"), obj)
     if (res.isSuccess && !imageDataUrl.isNullOrBlank()) {
-      client.putJsonAtUrl(db, "userImages/$uid", JSONObject.quote(imageDataUrl))
+      client.putJsonAtUrl(db, modPath("attendance", "userImages/$uid"), JSONObject.quote(imageDataUrl))
     }
     return res
   }
@@ -2445,11 +2475,11 @@ class BillRepository(
     val patch = JSONObject()
       .put("active", next)
       .put("deactivatedAt", if (next) "" else Formatters.todayIso())
-    return client.patchObjectAtUrl(db, "users/${staff.uid}", patch)
+    return client.patchObjectAtUrl(db, modPath("attendance", "users/${staff.uid}"), patch)
   }
 
   suspend fun deleteAttStaff(uid: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("attendance"), "users/$uid")
+    client.deleteAtUrl(moduleDbUrl("attendance"), modPath("attendance", "users/$uid"))
 
   suspend fun importAttStaffFromDepotUsers(depotUsers: List<AppUser>, existingStaff: List<AttStaffUser>, depotName: String): Result<Int> = runCatching {
     val db = moduleDbUrl("attendance")
@@ -2470,17 +2500,17 @@ class BillRepository(
           .put("role", u.role.shortLabel)
           .put("password", "")
           .put("active", true)
-        if (client.putObjectAtUrl(db, "users/$uid", obj).isSuccess) count++
+        if (client.putObjectAtUrl(db, modPath("attendance", "users/$uid"), obj).isSuccess) count++
       }
     }
     count
   }
 
   suspend fun saveAttHoliday(date: String, name: String): Result<Unit> =
-    client.putJsonAtUrl(moduleDbUrl("attendance"), "holidays/$date", JSONObject.quote(name.trim()))
+    client.putJsonAtUrl(moduleDbUrl("attendance"), modPath("attendance", "holidays/$date"), JSONObject.quote(name.trim()))
 
   suspend fun deleteAttHoliday(date: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("attendance"), "holidays/$date")
+    client.deleteAtUrl(moduleDbUrl("attendance"), modPath("attendance", "holidays/$date"))
 
   suspend fun saveAttConfig(cfg: AttConfig): Result<Unit> {
     val obj = JSONObject()
@@ -2488,13 +2518,13 @@ class BillRepository(
       .put("lateTime", cfg.lateTime)
       .put("endTime", cfg.endTime)
       .put("checkoutUnlockTime", cfg.checkoutUnlockTime)
-    return client.putObjectAtUrl(moduleDbUrl("attendance"), "config", obj)
+    return client.putObjectAtUrl(moduleDbUrl("attendance"), modPath("attendance", "config"), obj)
   }
 
   suspend fun saveAttSignature(key: String, dataUrl: String): Result<Unit> {
     val db = moduleDbUrl("attendance")
-    return if (dataUrl.isBlank()) client.deleteAtUrl(db, "signatures/$key")
-    else client.putJsonAtUrl(db, "signatures/$key", JSONObject.quote(dataUrl))
+    return if (dataUrl.isBlank()) client.deleteAtUrl(db, modPath("attendance", "signatures/$key"))
+    else client.putJsonAtUrl(db, modPath("attendance", "signatures/$key"), JSONObject.quote(dataUrl))
   }
 
   // ---- UPGRADED MODULE 2: DAMAGE & REPACKING (moduleDbUrl("damage")) ----
@@ -2521,7 +2551,7 @@ class BillRepository(
 
   suspend fun fetchDmgModuleData(): Result<DmgModuleSnapshot> = runCatching {
     val db = moduleDbUrl("damage")
-    val prodObj = client.getObjectAtUrl(db, "mp_products").getOrNull()
+    val prodObj = client.getObjectAtUrl(db, modPath("damage", "mp_products")).getOrNull()
     val products = mutableListOf<DmgProduct>()
     if (prodObj != null) {
       val keys = prodObj.keys()
@@ -2532,7 +2562,7 @@ class BillRepository(
       }
     }
 
-    val reasonObj = client.getObjectAtUrl(db, "mp_reasons").getOrNull()
+    val reasonObj = client.getObjectAtUrl(db, modPath("damage", "mp_reasons")).getOrNull()
     val reasons = mutableListOf<DmgReason>()
     if (reasonObj != null) {
       val keys = reasonObj.keys()
@@ -2544,16 +2574,16 @@ class BillRepository(
     } else {
       defaultDmgReasons.forEachIndexed { idx, r ->
         val obj = JSONObject().put("name", r.name).put("type", r.type)
-        val pushed = client.pushObjectAtUrl(db, "mp_reasons", obj).getOrNull() ?: "def_$idx"
+        val pushed = client.pushObjectAtUrl(db, modPath("damage", "mp_reasons"), obj).getOrNull() ?: "def_$idx"
         reasons.add(r.copy(id = pushed))
       }
     }
 
-    val cntObj = client.getObjectAtUrl(db, "mp_counters").getOrNull()
+    val cntObj = client.getObjectAtUrl(db, modPath("damage", "mp_counters")).getOrNull()
     val refR = cntObj?.optInt("mp_ref_r", 0) ?: 0
     val refD = cntObj?.optInt("mp_ref_d", 0) ?: 0
 
-    val histObj = client.getObjectAtUrl(db, "mp_history").getOrNull()
+    val histObj = client.getObjectAtUrl(db, modPath("damage", "mp_history")).getOrNull()
     val history = mutableListOf<DmgChallan>()
     if (histObj != null) {
       val keys = histObj.keys()
@@ -2593,7 +2623,7 @@ class BillRepository(
       }
     }
 
-    val sigObj = client.getObjectAtUrl(db, "mp_signatures").getOrNull()
+    val sigObj = client.getObjectAtUrl(db, modPath("damage", "mp_signatures")).getOrNull()
     val signatures = DmgSignatures(
       dic = sigObj?.optString("dic", "")?.takeIf { it != "null" }.orEmpty(),
       srRsm = sigObj?.optString("srRsm", "")?.takeIf { it != "null" }.orEmpty(),
@@ -2633,16 +2663,16 @@ class BillRepository(
       .put("date", challan.date)
       .put("createdAt", challan.createdAt.ifBlank { Formatters.todayIso() })
       .put("entries", arr)
-    val res = client.putObjectAtUrl(db, "mp_history/$tsId", obj)
+    val res = client.putObjectAtUrl(db, modPath("damage", "mp_history/$tsId"), obj)
     if (res.isSuccess) {
       val cntKey = if (challan.type == "damage") "mp_ref_d" else "mp_ref_r"
-      client.putJsonAtUrl(db, "mp_counters/$cntKey", nextCounter.toString())
+      client.putJsonAtUrl(db, modPath("damage", "mp_counters/$cntKey"), nextCounter.toString())
     }
     return res
   }
 
   suspend fun deleteDmgChallan(id: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("damage"), "mp_history/$id")
+    client.deleteAtUrl(moduleDbUrl("damage"), modPath("damage", "mp_history/$id"))
 
   suspend fun saveDmgProduct(p: DmgProduct): Result<String> {
     val db = moduleDbUrl("damage")
@@ -2650,8 +2680,8 @@ class BillRepository(
       .put("name", p.name.trim())
       .put("pack", p.pack.trim())
       .put("mrp", p.mrp)
-    return if (p.id.isBlank()) client.pushObjectAtUrl(db, "mp_products", obj)
-    else client.patchObjectAtUrl(db, "mp_products/${p.id}", obj).map { p.id }
+    return if (p.id.isBlank()) client.pushObjectAtUrl(db, modPath("damage", "mp_products"), obj)
+    else client.patchObjectAtUrl(db, modPath("damage", "mp_products/${p.id}"), obj).map { p.id }
   }
 
   suspend fun importDmgProductsCsv(csvText: String): Result<Int> = runCatching {
@@ -2664,25 +2694,25 @@ class BillRepository(
           .put("name", parts[0])
           .put("pack", parts.getOrNull(1).orEmpty())
           .put("mrp", parts.getOrNull(2)?.toDoubleOrNull() ?: 0.0)
-        if (client.pushObjectAtUrl(db, "mp_products", obj).isSuccess) imported++
+        if (client.pushObjectAtUrl(db, modPath("damage", "mp_products"), obj).isSuccess) imported++
       }
     }
     imported
   }
 
   suspend fun deleteDmgProduct(id: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("damage"), "mp_products/$id")
+    client.deleteAtUrl(moduleDbUrl("damage"), modPath("damage", "mp_products/$id"))
 
   suspend fun saveDmgReason(name: String, type: String): Result<String> =
-    client.pushObjectAtUrl(moduleDbUrl("damage"), "mp_reasons", JSONObject().put("name", name.trim()).put("type", type))
+    client.pushObjectAtUrl(moduleDbUrl("damage"), modPath("damage", "mp_reasons"), JSONObject().put("name", name.trim()).put("type", type))
 
   suspend fun deleteDmgReason(id: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("damage"), "mp_reasons/$id")
+    client.deleteAtUrl(moduleDbUrl("damage"), modPath("damage", "mp_reasons/$id"))
 
   suspend fun saveDmgSignature(key: String, dataUrl: String): Result<Unit> {
     val db = moduleDbUrl("damage")
-    return if (dataUrl.isBlank()) client.deleteAtUrl(db, "mp_signatures/$key")
-    else client.putJsonAtUrl(db, "mp_signatures/$key", JSONObject.quote(dataUrl))
+    return if (dataUrl.isBlank()) client.deleteAtUrl(db, modPath("damage", "mp_signatures/$key"))
+    else client.putJsonAtUrl(db, modPath("damage", "mp_signatures/$key"), JSONObject.quote(dataUrl))
   }
 
   // ---- UPGRADED MODULE 3: DCC APPLICATION (moduleDbUrl("dcc")) ----
@@ -2716,7 +2746,7 @@ class BillRepository(
 
   suspend fun fetchDccModuleData(): Result<DccModuleSnapshot> = runCatching {
     val db = moduleDbUrl("dcc")
-    val formsObj = client.getObjectAtUrl(db, "forms").getOrNull()
+    val formsObj = client.getObjectAtUrl(db, modPath("dcc", "forms")).getOrNull()
     val forms = mutableListOf<DccForm>()
     if (formsObj != null) {
       val keys = formsObj.keys()
@@ -2768,7 +2798,7 @@ class BillRepository(
       }
     }
 
-    val appObj = client.getObjectAtUrl(db, "applicants").getOrNull()
+    val appObj = client.getObjectAtUrl(db, modPath("dcc", "applicants")).getOrNull()
     val applicants = mutableListOf<DccApplicant>()
     if (appObj != null) {
       val keys = appObj.keys()
@@ -2788,10 +2818,10 @@ class BillRepository(
       }
     }
 
-    val amList = parseMgmtMap(client.getObjectAtUrl(db, "management/am").getOrNull())
-    val rsmList = parseMgmtMap(client.getObjectAtUrl(db, "management/rsm").getOrNull())
+    val amList = parseMgmtMap(client.getObjectAtUrl(db, modPath("dcc", "management/am")).getOrNull())
+    val rsmList = parseMgmtMap(client.getObjectAtUrl(db, modPath("dcc", "management/rsm")).getOrNull())
 
-    val usersObj = client.getObjectAtUrl(db, "users").getOrNull()
+    val usersObj = client.getObjectAtUrl(db, modPath("dcc", "users")).getOrNull()
     val users = mutableListOf<DccUserAccount>()
     if (usersObj != null) {
       val keys = usersObj.keys()
@@ -2860,7 +2890,7 @@ class BillRepository(
       .put("createdBy", form.createdBy)
       .put("createdAt", form.createdAt.ifBlank { nowIso })
       .put("updatedAt", nowIso)
-    return client.putObjectAtUrl(db, "forms/$key", obj).map { key }
+    return client.putObjectAtUrl(db, modPath("dcc", "forms/$key"), obj).map { key }
   }
 
   suspend fun transitionDccForm(key: String, nextStatus: String, remarks: String): Result<Unit> {
@@ -2870,11 +2900,11 @@ class BillRepository(
       .put("status", nextStatus)
       .put("remarks", remarks)
       .put("updatedAt", nowIso)
-    return client.patchObjectAtUrl(db, "forms/$key", patch)
+    return client.patchObjectAtUrl(db, modPath("dcc", "forms/$key"), patch)
   }
 
   suspend fun deleteDccForm(key: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("dcc"), "forms/$key")
+    client.deleteAtUrl(moduleDbUrl("dcc"), modPath("dcc", "forms/$key"))
 
   suspend fun saveDccApplicant(a: DccApplicant): Result<Unit> {
     val db = moduleDbUrl("dcc")
@@ -2886,7 +2916,7 @@ class BillRepository(
       .put("region", a.region.trim().uppercase())
       .put("territory", a.territory.trim().uppercase())
       .put("mobile", a.mobile.trim())
-    return client.putObjectAtUrl(db, "applicants/$id", obj)
+    return client.putObjectAtUrl(db, modPath("dcc", "applicants/$id"), obj)
   }
 
   suspend fun saveDccMgmtPerson(node: String, p: DccMgmtPerson): Result<Unit> {
@@ -2897,7 +2927,7 @@ class BillRepository(
       .put("name", p.name.trim().uppercase())
       .put("region", p.region.trim().uppercase())
       .put("phone", p.phone.trim())
-    return client.putObjectAtUrl(db, "management/$node/$id", obj)
+    return client.putObjectAtUrl(db, modPath("dcc", "management/$node/$id"), obj)
   }
 
   suspend fun saveDccUserAccount(u: DccUserAccount): Result<Unit> {
@@ -2908,11 +2938,11 @@ class BillRepository(
       .put("role", u.role)
       .put("name", u.name.trim())
       .put("password", u.password)
-    return client.putObjectAtUrl(db, "users/$id", obj)
+    return client.putObjectAtUrl(db, modPath("dcc", "users/$id"), obj)
   }
 
   suspend fun deleteDccMasterItem(path: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("dcc"), path)
+    client.deleteAtUrl(moduleDbUrl("dcc"), modPath("dcc", path))
 
   // ---- UPGRADED MODULE 4: DOCTOR HONORARIUM (moduleDbUrl("honorarium")) ----
 
@@ -2930,7 +2960,7 @@ class BillRepository(
   suspend fun fetchHonModuleData(): Result<HonModuleSnapshot> = runCatching {
     val db = moduleDbUrl("honorarium")
 
-    val docsObj = client.getObjectAtUrl(db, "doctors").getOrNull()
+    val docsObj = client.getObjectAtUrl(db, modPath("honorarium", "doctors")).getOrNull()
     val doctors = mutableListOf<HonDoctor>()
     if (docsObj != null) {
       val keys = docsObj.keys()
@@ -2967,7 +2997,7 @@ class BillRepository(
       }
     }
 
-    val mpoObj = client.getObjectAtUrl(db, "mpos").getOrNull()
+    val mpoObj = client.getObjectAtUrl(db, modPath("honorarium", "mpos")).getOrNull()
     val mpos = mutableListOf<HonMpo>()
     if (mpoObj != null) {
       val keys = mpoObj.keys()
@@ -2989,7 +3019,7 @@ class BillRepository(
       }
     }
 
-    val poObj = client.getObjectAtUrl(db, "honorarium").getOrNull()
+    val poObj = client.getObjectAtUrl(db, modPath("honorarium", "honorarium")).getOrNull()
     val payOrders = mutableListOf<HonPayOrder>()
     if (poObj != null) {
       val keys = poObj.keys()
@@ -3018,7 +3048,7 @@ class BillRepository(
       }
     }
 
-    val salesObj = client.getObjectAtUrl(db, "mpoSales").getOrNull()
+    val salesObj = client.getObjectAtUrl(db, modPath("honorarium", "mpoSales")).getOrNull()
     val mpoSalesByMonth = mutableMapOf<String, Map<String, HonSalesEntry>>()
     if (salesObj != null) {
       val months = salesObj.keys()
@@ -3036,7 +3066,7 @@ class BillRepository(
       }
     }
 
-    val swObj = client.getObjectAtUrl(db, "salesWiseHonorarium").getOrNull()
+    val swObj = client.getObjectAtUrl(db, modPath("honorarium", "salesWiseHonorarium")).getOrNull()
     val salesWiseByMonth = mutableMapOf<String, Map<String, Map<String, HonSalesAlloc>>>()
     if (swObj != null) {
       val months = swObj.keys()
@@ -3061,7 +3091,7 @@ class BillRepository(
       }
     }
 
-    val holdObj = client.getObjectAtUrl(db, "holdups").getOrNull()
+    val holdObj = client.getObjectAtUrl(db, modPath("honorarium", "holdups")).getOrNull()
     val holdupsByMonth = mutableMapOf<String, Set<String>>()
     if (holdObj != null) {
       val months = holdObj.keys()
@@ -3078,7 +3108,7 @@ class BillRepository(
       }
     }
 
-    val areasRaw = client.getRawAtUrl(db, "areas").getOrNull().orEmpty()
+    val areasRaw = client.getRawAtUrl(db, modPath("honorarium", "areas")).getOrNull().orEmpty()
     val areas = mutableListOf<String>()
     if (areasRaw.isNotBlank() && areasRaw != "null") {
       val parsed = runCatching { JSONTokener(areasRaw).nextValue() }.getOrNull()
@@ -3091,7 +3121,7 @@ class BillRepository(
       }
     }
 
-    val setObj = client.getObjectAtUrl(db, "settings").getOrNull()
+    val setObj = client.getObjectAtUrl(db, modPath("honorarium", "settings")).getOrNull()
     val settings = if (setObj != null) {
       val slabsArr = setObj.optJSONArray("commissionSlabs")
       val slabs = mutableListOf<HonSlab>()
@@ -3142,22 +3172,22 @@ class BillRepository(
       .put("remarks", po.remarks.trim())
       .put("poImage", po.poImage)
       .put("isCancelled", po.isCancelled)
-    return if (po.id.isBlank()) client.pushObjectAtUrl(db, "honorarium", obj)
-    else client.putObjectAtUrl(db, "honorarium/${po.id}", obj).map { po.id }
+    return if (po.id.isBlank()) client.pushObjectAtUrl(db, modPath("honorarium", "honorarium"), obj)
+    else client.putObjectAtUrl(db, modPath("honorarium", "honorarium/${po.id}"), obj).map { po.id }
   }
 
   suspend fun quickSaveHonPoNo(id: String, poNo: String): Result<Unit> =
-    client.patchObjectAtUrl(moduleDbUrl("honorarium"), "honorarium/$id", JSONObject().put("payOrderNo", poNo.trim()))
+    client.patchObjectAtUrl(moduleDbUrl("honorarium"), modPath("honorarium", "honorarium/$id"), JSONObject().put("payOrderNo", poNo.trim()))
 
   suspend fun toggleCancelHonPo(id: String, isCancelled: Boolean): Result<Unit> =
-    client.patchObjectAtUrl(moduleDbUrl("honorarium"), "honorarium/$id", JSONObject().put("isCancelled", isCancelled))
+    client.patchObjectAtUrl(moduleDbUrl("honorarium"), modPath("honorarium", "honorarium/$id"), JSONObject().put("isCancelled", isCancelled))
 
   suspend fun deleteHonPayOrder(id: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("honorarium"), "honorarium/$id")
+    client.deleteAtUrl(moduleDbUrl("honorarium"), modPath("honorarium", "honorarium/$id"))
 
   suspend fun saveHonMpoSale(ym: String, entry: HonSalesEntry): Result<Unit> {
     val obj = JSONObject().put("tp1", entry.tp1).put("tp2", entry.tp2).put("commit", entry.commit)
-    return client.putObjectAtUrl(moduleDbUrl("honorarium"), "mpoSales/$ym/${entry.mpoId}", obj)
+    return client.putObjectAtUrl(moduleDbUrl("honorarium"), modPath("honorarium", "mpoSales/$ym/${entry.mpoId}"), obj)
   }
 
   suspend fun saveHonSalesAlloc(ym: String, mpoId: String, docId: String, alloc: HonSalesAlloc): Result<Unit> {
@@ -3165,7 +3195,7 @@ class BillRepository(
       .put("amount", alloc.amount)
       .put("defaultAmount", alloc.defaultAmount)
       .put("manuallyEdited", alloc.manuallyEdited)
-    return client.putObjectAtUrl(moduleDbUrl("honorarium"), "salesWiseHonorarium/$ym/$mpoId/$docId", obj)
+    return client.putObjectAtUrl(moduleDbUrl("honorarium"), modPath("honorarium", "salesWiseHonorarium/$ym/$mpoId/$docId"), obj)
   }
 
   suspend fun autoDistributeHonMonth(
@@ -3188,7 +3218,7 @@ class BillRepository(
           else if (totalBase > 0.0) kotlin.math.round((d.amount / totalBase) * earned)
           else kotlin.math.round(earned / mpoDocs.size)
           val obj = JSONObject().put("amount", share).put("defaultAmount", share).put("manuallyEdited", false)
-          if (client.putObjectAtUrl(db, "salesWiseHonorarium/$ym/${mpo.id}/${d.id}", obj).isSuccess) updated++
+          if (client.putObjectAtUrl(db, modPath("honorarium", "salesWiseHonorarium/$ym/${mpo.id}/${d.id}"), obj).isSuccess) updated++
         }
       }
     }
@@ -3197,8 +3227,8 @@ class BillRepository(
 
   suspend fun toggleHonHold(ym: String, docId: String, hold: Boolean): Result<Unit> {
     val db = moduleDbUrl("honorarium")
-    return if (hold) client.putJsonAtUrl(db, "holdups/$ym/$docId", "true")
-    else client.deleteAtUrl(db, "holdups/$ym/$docId")
+    return if (hold) client.putJsonAtUrl(db, modPath("honorarium", "holdups/$ym/$docId"), "true")
+    else client.deleteAtUrl(db, modPath("honorarium", "holdups/$ym/$docId"))
   }
 
   suspend fun saveHonDoctor(doc: HonDoctor, prevAssignedMpoId: String): Result<String> {
@@ -3229,12 +3259,12 @@ class BillRepository(
       .put("assignedMpoId", doc.assignedMpoId)
       .put("mpoHistory", histArr)
       .put("active", doc.active)
-    return if (doc.id.isBlank()) client.pushObjectAtUrl(db, "doctors", obj)
-    else client.putObjectAtUrl(db, "doctors/${doc.id}", obj).map { doc.id }
+    return if (doc.id.isBlank()) client.pushObjectAtUrl(db, modPath("honorarium", "doctors"), obj)
+    else client.putObjectAtUrl(db, modPath("honorarium", "doctors/${doc.id}"), obj).map { doc.id }
   }
 
   suspend fun deleteHonDoctor(id: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("honorarium"), "doctors/$id")
+    client.deleteAtUrl(moduleDbUrl("honorarium"), modPath("honorarium", "doctors/$id"))
 
   suspend fun saveHonMpo(mpo: HonMpo): Result<String> {
     val db = moduleDbUrl("honorarium")
@@ -3246,12 +3276,12 @@ class BillRepository(
       .put("mobile", mpo.mobile.trim())
       .put("joiningDate", mpo.joiningDate.trim())
       .put("active", mpo.active)
-    return if (mpo.id.isBlank()) client.pushObjectAtUrl(db, "mpos", obj)
-    else client.putObjectAtUrl(db, "mpos/${mpo.id}", obj).map { mpo.id }
+    return if (mpo.id.isBlank()) client.pushObjectAtUrl(db, modPath("honorarium", "mpos"), obj)
+    else client.putObjectAtUrl(db, modPath("honorarium", "mpos/${mpo.id}"), obj).map { mpo.id }
   }
 
   suspend fun deleteHonMpo(id: String): Result<Unit> =
-    client.deleteAtUrl(moduleDbUrl("honorarium"), "mpos/$id")
+    client.deleteAtUrl(moduleDbUrl("honorarium"), modPath("honorarium", "mpos/$id"))
 
   suspend fun saveHonSettings(settings: HonSettings): Result<Unit> {
     val slabsArr = JSONArray()
@@ -3263,18 +3293,18 @@ class BillRepository(
       .put("commissionSlabs", slabsArr)
       .put("qualifiedSales", JSONObject().put("currentMonth", settings.qualifiedCurrentMonth).put("nextMonth", settings.qualifiedNextMonth))
       .put("signatures", JSONObject().put("dic", settings.dicSign).put("rsm", settings.rsmSign))
-    return client.putObjectAtUrl(moduleDbUrl("honorarium"), "settings", obj)
+    return client.putObjectAtUrl(moduleDbUrl("honorarium"), modPath("honorarium", "settings"), obj)
   }
 
   suspend fun saveHonSignature(key: String, dataUrl: String): Result<Unit> {
     val db = moduleDbUrl("honorarium")
-    return if (dataUrl.isBlank()) client.deleteAtUrl(db, "settings/signatures/$key")
-    else client.putJsonAtUrl(db, "settings/signatures/$key", JSONObject.quote(dataUrl))
+    return if (dataUrl.isBlank()) client.deleteAtUrl(db, modPath("honorarium", "settings/signatures/$key"))
+    else client.putJsonAtUrl(db, modPath("honorarium", "settings/signatures/$key"), JSONObject.quote(dataUrl))
   }
 
   suspend fun saveHonAreas(areas: List<String>): Result<Unit> {
     val arr = JSONArray()
     areas.distinct().forEach { arr.put(it) }
-    return client.putJsonAtUrl(moduleDbUrl("honorarium"), "areas", arr.toString())
+    return client.putJsonAtUrl(moduleDbUrl("honorarium"), modPath("honorarium", "areas"), arr.toString())
   }
 }
