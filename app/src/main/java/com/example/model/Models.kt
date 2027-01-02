@@ -518,6 +518,7 @@ data class AttStaffUser(
   val id: String = "",
   val name: String = "",
   val designation: String = "",
+  val department: String = "Distribution",
   val depot: String = "Kushtia",
   val joinDate: String = "",
   val salary: Double = 0.0,

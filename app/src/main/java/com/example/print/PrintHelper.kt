@@ -120,6 +120,13 @@ object PrintHelper {
     val footerRow: List<String>?,
     val summaryLines: List<String>,
     val signatures: List<String>,
+    val signatureBitmaps: Map<Int, Bitmap> = emptyMap(),
+    val shadedCols: Set<Int> = emptySet(),
+    val imageColIndex: Int = -1,
+    val rowImages: Map<Int, Bitmap> = emptyMap(),
+    val rowGroupSize: Int = 1,
+    val rowSpanCols: Set<Int> = emptySet(),
+    val compactTable: Boolean = false,
   )
 
   private fun printPages(
@@ -275,33 +282,110 @@ object PrintHelper {
     // Main Table
     val totalWeight = spec.columns.sumOf { it.weight.toDouble() }.toFloat().coerceAtLeast(1f)
     val colWidths = spec.columns.map { (it.weight / totalWeight) * contentW }
-    val headerH = 20f
-    val rowH = 16.5f
+    val headerH = if (spec.compactTable) 18f else 20f
+    val rowH = if (spec.compactTable) 14.5f else 16.5f
+    val cellPad = if (spec.compactTable) 2f else 6f
+    val tblCellPaint = if (spec.compactTable) Paint(cellPaint).apply { textSize = 5.4f } else cellPaint
+    val tblBoldPaint = if (spec.compactTable) Paint(cellBoldPaint).apply { textSize = 5.6f } else cellBoldPaint
+    val shadedBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.rgb(238, 238, 238)
+      style = Paint.Style.FILL
+    }
+    val groupLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.rgb(100, 116, 139)
+      strokeWidth = 1.1f
+      style = Paint.Style.STROKE
+    }
 
     // Table Header
     canvas.drawRect(MARGIN, y, pageW - MARGIN, y + headerH, headerBgPaint)
     var curX = MARGIN
     spec.columns.forEachIndexed { ci, col ->
       val w = colWidths[ci]
+      if (ci in spec.shadedCols) {
+        canvas.drawRect(curX, y, curX + w, y + headerH, shadedBgPaint)
+      }
       canvas.drawRect(curX, y, curX + w, y + headerH, linePaint)
-      drawAlignedText(canvas, fitText(col.title, w - 6f, cellBoldPaint), curX, w, y + 13f, col.align, cellBoldPaint)
+      drawAlignedText(
+        canvas,
+        fitText(col.title, w - cellPad, tblBoldPaint),
+        curX,
+        w,
+        y + if (spec.compactTable) 11.5f else 13f,
+        col.align,
+        tblBoldPaint,
+      )
       curX += w
     }
     y += headerH
 
     // Table Body (stop cleanly above footer/signatures area)
-    val maxTableY = pageH - MARGIN - 110f
-    for (row in spec.rows) {
-      if (y + rowH > maxTableY) break
-      curX = MARGIN
-      spec.columns.forEachIndexed { ci, col ->
-        val w = colWidths[ci]
-        canvas.drawRect(curX, y, curX + w, y + rowH, linePaint)
-        val value = row.getOrNull(ci).orEmpty()
-        drawAlignedText(canvas, fitText(value, w - 6f, cellPaint), curX, w, y + 11.5f, col.align, cellPaint)
-        curX += w
+    val maxTableY = pageH - MARGIN - 102f
+    val gSize = spec.rowGroupSize.coerceAtLeast(1)
+    val hasSpans = gSize > 1 && spec.rowSpanCols.isNotEmpty()
+    var rIdx = 0
+    while (rIdx < spec.rows.size) {
+      val groupCount = (spec.rows.size - rIdx).coerceAtMost(gSize)
+      val neededH = if (hasSpans) rowH * groupCount else rowH
+      if (y + neededH > maxTableY) break
+      val groupTop = y
+      for (gi in 0 until groupCount) {
+        val row = spec.rows[rIdx + gi]
+        curX = MARGIN
+        spec.columns.forEachIndexed { ci, col ->
+          val w = colWidths[ci]
+          val isSpanCol = hasSpans && ci in spec.rowSpanCols
+          if (isSpanCol) {
+            if (gi == 0) {
+              val spanH = rowH * groupCount
+              if (ci in spec.shadedCols) canvas.drawRect(curX, groupTop, curX + w, groupTop + spanH, shadedBgPaint)
+              canvas.drawRect(curX, groupTop, curX + w, groupTop + spanH, linePaint)
+              val bmp = if (ci == spec.imageColIndex) spec.rowImages[rIdx / gSize] else null
+              if (bmp != null && !bmp.isRecycled) {
+                val maxDim = (spanH - 6f).coerceAtMost(w - 4f).coerceAtLeast(10f)
+                val aspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.6f, 1.6f)
+                val dw = if (aspect >= 1f) maxDim else maxDim * aspect
+                val dh = if (aspect >= 1f) maxDim / aspect else maxDim
+                val dst = RectF(curX + (w - dw) / 2f, groupTop + (spanH - dh) / 2f, curX + (w + dw) / 2f, groupTop + (spanH + dh) / 2f)
+                canvas.drawBitmap(bmp, null, dst, null)
+              } else {
+                val value = row.getOrNull(ci).orEmpty()
+                val midBase = groupTop + spanH / 2f + (tblCellPaint.textSize * 0.35f)
+                drawAlignedText(canvas, fitText(value, w - cellPad, tblBoldPaint), curX, w, midBase, col.align, tblBoldPaint)
+              }
+            }
+          } else {
+            if (ci in spec.shadedCols) {
+              canvas.drawRect(curX, y, curX + w, y + rowH, shadedBgPaint)
+            }
+            canvas.drawRect(curX, y, curX + w, y + rowH, linePaint)
+            val bmp = if (ci == spec.imageColIndex) spec.rowImages[rIdx + gi] else null
+            if (bmp != null && !bmp.isRecycled) {
+              val maxDim = (rowH - 4f).coerceAtMost(w - 4f).coerceAtLeast(8f)
+              val dst = RectF(curX + (w - maxDim) / 2f, y + (rowH - maxDim) / 2f, curX + (w + maxDim) / 2f, y + (rowH + maxDim) / 2f)
+              canvas.drawBitmap(bmp, null, dst, null)
+            } else {
+              val value = row.getOrNull(ci).orEmpty()
+              val usePaint = if (spec.compactTable && gi == groupCount - 1 && gSize > 1) tblBoldPaint else tblCellPaint
+              drawAlignedText(
+                canvas,
+                fitText(value, w - cellPad, usePaint),
+                curX,
+                w,
+                y + if (spec.compactTable) 9.8f else 11.5f,
+                col.align,
+                usePaint,
+              )
+            }
+          }
+          curX += w
+        }
+        y += rowH
       }
-      y += rowH
+      if (hasSpans) {
+        canvas.drawLine(MARGIN, y, pageW - MARGIN, y, groupLinePaint)
+      }
+      rIdx += groupCount
     }
 
     // Table Footer Row
@@ -310,35 +394,48 @@ object PrintHelper {
       curX = MARGIN
       spec.columns.forEachIndexed { ci, col ->
         val w = colWidths[ci]
+        if (ci in spec.shadedCols) {
+          canvas.drawRect(curX, y, curX + w, y + headerH, shadedBgPaint)
+        }
         canvas.drawRect(curX, y, curX + w, y + headerH, linePaint)
         val value = footer.getOrNull(ci).orEmpty()
-        drawAlignedText(canvas, fitText(value, w - 6f, cellBoldPaint), curX, w, y + 13f, col.align, cellBoldPaint)
+        drawAlignedText(
+          canvas,
+          fitText(value, w - cellPad, tblBoldPaint),
+          curX,
+          w,
+          y + if (spec.compactTable) 11.5f else 13f,
+          col.align,
+          tblBoldPaint,
+        )
         curX += w
       }
       y += headerH
     }
 
-    y += 10f
+    y += 8f
 
-    // Summary Box (In Words, Cost %, Remarks)
+    // Summary Box (In Words, Cost %, Remarks, Rule Notes)
     if (spec.summaryLines.isNotEmpty()) {
-      val boxH = spec.summaryLines.size * 14f + 10f
+      val lineStep = if (spec.compactTable) 11.5f else 14f
+      val boxH = spec.summaryLines.size * lineStep + 9f
+      val sumPaint = if (spec.compactTable) Paint(cellBoldPaint).apply { textSize = 6.8f } else cellBoldPaint
       canvas.drawRect(MARGIN, y, pageW - MARGIN, y + boxH, linePaint)
-      var sy = y + 14f
+      var sy = y + lineStep + 1f
       spec.summaryLines.forEach { line ->
-        canvas.drawText(fitText(line, contentW - 12f, cellBoldPaint), MARGIN + 6f, sy, cellBoldPaint)
-        sy += 14f
+        canvas.drawText(fitText(line, contentW - 12f, sumPaint), MARGIN + 6f, sy, sumPaint)
+        sy += lineStep
       }
       y += boxH
     }
 
-    // Signatures at Bottom
+    // Signatures at Bottom (with optional DIC/RSM signature bitmaps)
     if (spec.signatures.isNotEmpty()) {
       val sigY = (pageH - MARGIN - 18f).coerceAtLeast(y + 52f)
       val slotW = contentW / spec.signatures.size
       val sigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.BLACK
-        textSize = 8.5f
+        textSize = 8.2f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
       }
@@ -346,6 +443,21 @@ object PrintHelper {
         val x0 = MARGIN + idx * slotW + 10f
         val x1 = MARGIN + (idx + 1) * slotW - 10f
         val cx = (x0 + x1) / 2f
+        spec.signatureBitmaps[idx]?.let { sb ->
+          if (!sb.isRecycled) {
+            val maxH = 28f
+            val maxW = (x1 - x0) * 0.72f
+            val aspect = (sb.width.toFloat() / sb.height.coerceAtLeast(1).toFloat()).coerceIn(0.5f, 4.5f)
+            var dw = maxH * aspect
+            var dh = maxH
+            if (dw > maxW) {
+              dw = maxW
+              dh = dw / aspect
+            }
+            val dst = RectF(cx - dw / 2f, sigY - 14f - dh, cx + dw / 2f, sigY - 14f)
+            canvas.drawBitmap(sb, null, dst, null)
+          }
+        }
         canvas.drawLine(x0, sigY - 12f, x1, sigY - 12f, linePaint)
         val lines = label.split("\n")
         lines.forEachIndexed { li, txt ->
@@ -708,6 +820,13 @@ object PrintHelper {
 
   // ---- UPGRADED MODULES PRINT HELPERS ----
 
+  private fun buildSignatureBitmaps(signatures: Map<String, String>): Map<Int, Bitmap> {
+    val out = mutableMapOf<Int, Bitmap>()
+    signatures["dic"]?.let { decodeLogoDataUrl(it) }?.let { out[0] = it }
+    signatures["rsm"]?.let { decodeLogoDataUrl(it) }?.let { out[1] = it }
+    return out
+  }
+
   fun printAtt3RowReport(
     context: Context,
     depotName: String,
@@ -716,47 +835,102 @@ object PrintHelper {
     config: AttConfig,
     holidays: List<AttHoliday>,
     attByDate: Map<String, Map<String, AttDayRecord>>,
+    deptFilter: String = "All",
+    signatures: Map<String, String> = emptyMap(),
+    userImages: Map<String, String> = emptyMap(),
   ) {
-    if (staff.isEmpty()) return
+    val visibleStaff = staff.filter { u ->
+      val deptMatch = deptFilter == "All" || (if (u.department.equals("Sales", true)) "Sales" else "Distribution") == deptFilter
+      val hasMonthData = attByDate.entries.any { (ds, map) -> ds.startsWith(ym) && map[u.uid]?.status?.isNotBlank() == true }
+      deptMatch && (u.active || hasMonthData)
+    }
+    if (visibleStaff.isEmpty()) return
     val days = ModuleMath.daysInMonth(ym)
     val today = Formatters.todayIso()
-    val cols = mutableListOf(Col("Employee / ID", 2.8f))
-    for (d in 1..days) cols.add(Col(d.toString(), 0.45f, Paint.Align.CENTER))
-    cols.add(Col("P", 0.55f, Paint.Align.CENTER))
-    cols.add(Col("A", 0.55f, Paint.Align.CENTER))
-    cols.add(Col("LET", 0.6f, Paint.Align.CENTER))
-
-    val rows = mutableListOf<List<String>>()
-    staff.filter { it.active }.forEach { u ->
-      val st = ModuleMath.computeStaffMonthStats(u, ym, today, config, holidays, attByDate)
-      val inRow = mutableListOf("${u.name} (IN)")
-      val outRow = mutableListOf("${u.id} (OUT)")
-      val attRow = mutableListOf("ATT STATUS")
-      st.cells.forEach { c ->
-        inRow.add(c.inTime.take(5).ifBlank { "-" })
-        outRow.add(c.outTime.take(5).ifBlank { "-" })
-        attRow.add(if (c.isLate && (c.status == "P" || c.status == "T")) "${c.status}*" else c.status.ifBlank { "-" })
+    val holidayMap = holidays.associate { it.date to it.name }
+    val shadedCols = mutableSetOf<Int>()
+    val cols = mutableListOf(
+      Col("Sl", 0.36f, Paint.Align.CENTER),
+      Col("Img", 0.62f, Paint.Align.CENTER),
+      Col("Name", 1.48f),
+      Col("Desig", 1.0f),
+      Col("Join", 0.80f, Paint.Align.CENTER),
+      Col("Status", 0.62f, Paint.Align.CENTER),
+      Col("Att", 0.46f, Paint.Align.CENTER),
+    )
+    for (d in 1..days) {
+      val ds = "$ym-${d.toString().padStart(2, '0')}"
+      if (ModuleMath.isFriday(ds) || holidayMap.containsKey(ds)) {
+        shadedCols.add(cols.size)
       }
-      inRow.add(""); inRow.add(""); inRow.add("")
-      outRow.add(""); outRow.add(""); outRow.add("")
-      attRow.add(st.present.toString()); attRow.add(st.absent.toString()); attRow.add(st.lateCount.toString())
-      rows.add(inRow); rows.add(outRow); rows.add(attRow)
+      cols.add(Col(d.toString(), 0.44f, Paint.Align.CENTER))
+    }
+    cols.add(Col("P", 0.36f, Paint.Align.CENTER))
+    cols.add(Col("A", 0.36f, Paint.Align.CENTER))
+    cols.add(Col("T", 0.36f, Paint.Align.CENTER))
+    cols.add(Col("L", 0.36f, Paint.Align.CENTER))
+    shadedCols.add(cols.size)
+    cols.add(Col("LET", 0.44f, Paint.Align.CENTER))
+    cols.add(Col("H", 0.36f, Paint.Align.CENTER))
+
+    val sigBitmaps = buildSignatureBitmaps(signatures)
+    val staffGroups = visibleStaff.mapIndexed { idx, u ->
+      val st = ModuleMath.computeStaffMonthStats(u, ym, today, config, holidays, attByDate)
+      val statusTxt = if (u.active) "Active" else "Inactive"
+      val inRow = mutableListOf((idx + 1).toString(), "", u.name, u.designation, ModuleMath.formatPrintDate(u.joinDate), statusTxt, "IN")
+      val outRow = mutableListOf("", "", "", "", "", "", "OUT")
+      val attRow = mutableListOf("", "", "", "", "", "", "ATT")
+      st.cells.forEach { c ->
+        inRow.add(ModuleMath.formatTime12Compact(c.inTime))
+        outRow.add(if (c.outTime.isNotBlank()) ModuleMath.formatTime12Compact(c.outTime) else if (c.status == "L") "-" else "")
+        val mark = buildString {
+          append(c.status)
+          if (c.isLate) append("*")
+          if (c.noOutPending) append("‡")
+        }
+        attRow.add(mark)
+      }
+      repeat(6) { inRow.add(""); outRow.add("") }
+      attRow.add(st.present.toString())
+      attRow.add(st.absent.toString())
+      attRow.add(st.tour.toString())
+      attRow.add(st.leave.toString())
+      attRow.add(st.lateCount.toString())
+      attRow.add(st.holiday.toString())
+      Triple(u.uid, listOf(inRow, outRow, attRow), decodeLogoDataUrl(userImages[u.uid].orEmpty()))
     }
 
-    val pages = rows.chunked(24).mapIndexed { idx, chunk ->
+    val deptNote = if (deptFilter != "All") " | Dept: $deptFilter" else ""
+    val chunkedGroups = staffGroups.chunked(6)
+    val pages = chunkedGroups.mapIndexed { idx, chunk ->
+      val pageRows = chunk.flatMap { it.second }
+      val pageImages = mutableMapOf<Int, Bitmap>()
+      chunk.forEachIndexed { gi, triple ->
+        triple.third?.let { pageImages[gi] = it }
+      }
       PageSpec(
         title = activeBrand.displayTitle,
-        subtitle = "Monthly Attendance 3-Row Register (IN / OUT / ATT)",
-        depotLine = "${depotName.ifBlank { activeBrand.displayDepot }} Depot — Page ${idx + 1}",
-        metaRows = listOf(listOf("Month: $ym", "Start: ${config.startTime} / Late: ${config.lateTime}", "Active Staff: ${staff.count { it.active }}")),
+        subtitle = "ATTENDANCE REPORT",
+        depotLine = "${depotName.ifBlank { activeBrand.displayDepot }} Depot — Page ${idx + 1}/${chunkedGroups.size}",
+        metaRows = listOf(listOf("Month: ${ym.uppercase()}$deptNote", "Staff: ${visibleStaff.size}", "LET After: ${ModuleMath.formatTime12(config.lateTime)}")),
         columns = cols,
-        rows = chunk,
+        rows = pageRows,
         footerRow = null,
-        summaryLines = listOf("* indicates Late arrival (> ${config.lateTime}). H = Holiday/Friday, T = Tour, L = Leave, P = Present, A = Absent."),
-        signatures = listOf("Prepared By", "Checked By DIC", "RSM / Sr.RSM", "Approved By HR"),
+        summaryLines = listOf(
+          "P=Present (IN+OUT Approved)  A=Absent  T=Tour  L=Leave  *=LET  ‡=OUT Pending  H=Holiday  Inactive=Prev. data retained",
+          "IN+OUT Both Approved = Present | 3 LET = 1 Day Deduction | Leave = No OUT required | Checkout unlocks at ${ModuleMath.formatTime12(config.checkoutUnlockTime)}",
+        ),
+        signatures = listOf("Prepared by Depot In-Charge", "Rechecked by RSM/Sr.RSM", "Recommended by", "Approved by"),
+        signatureBitmaps = sigBitmaps,
+        shadedCols = shadedCols,
+        imageColIndex = 1,
+        rowImages = pageImages,
+        rowGroupSize = 3,
+        rowSpanCols = setOf(0, 1, 2, 3, 4, 5),
+        compactTable = true,
       )
     }
-    printPages(context, "Attendance_3Row_$ym", pages, landscape = true)
+    printPages(context, "Attendance_Report_${ym}_$deptFilter", pages, landscape = true)
   }
 
   fun printAttSalarySheet(
@@ -767,57 +941,83 @@ object PrintHelper {
     config: AttConfig,
     holidays: List<AttHoliday>,
     attByDate: Map<String, Map<String, AttDayRecord>>,
+    deptFilter: String = "All",
+    signatures: Map<String, String> = emptyMap(),
   ) {
-    if (staff.isEmpty()) return
+    val visibleStaff = staff.filter { u ->
+      val deptMatch = deptFilter == "All" || (if (u.department.equals("Sales", true)) "Sales" else "Distribution") == deptFilter
+      val hasMonthData = attByDate.entries.any { (ds, map) -> ds.startsWith(ym) && map[u.uid]?.status?.isNotBlank() == true }
+      deptMatch && (u.active || hasMonthData)
+    }
+    if (visibleStaff.isEmpty()) return
     val today = Formatters.todayIso()
+    val days = ModuleMath.daysInMonth(ym)
     var sumBasic = 0.0; var sumAbs = 0.0; var sumLet = 0.0; var sumNet = 0.0
-    val rows = staff.filter { it.active }.mapIndexed { i, u ->
+    val rows = visibleStaff.mapIndexed { i, u ->
       val st = ModuleMath.computeStaffMonthStats(u, ym, today, config, holidays, attByDate)
       sumBasic += st.basicSalary; sumAbs += st.absentDeduction; sumLet += st.letDeductAmount; sumNet += st.netSalary
       listOf(
         (i + 1).toString(),
-        u.id,
         u.name,
         u.designation,
+        u.depot.ifBlank { depotName },
+        ModuleMath.formatPrintDate(u.joinDate),
         Formatters.fmtWhole(st.basicSalary),
+        Formatters.fmtWhole(st.dailyRate),
         st.present.toString(),
+        st.absent.toString(),
         st.tour.toString(),
         st.leave.toString(),
-        st.holiday.toString(),
-        st.absent.toString(),
         st.lateCount.toString(),
-        st.letDeductDays.toString(),
-        Formatters.fmtWhole(st.absentDeduction + st.letDeductAmount),
+        st.holiday.toString(),
+        days.toString(),
+        Formatters.fmtWhole(st.absentDeduction),
+        "${Formatters.fmtWhole(st.letDeductAmount)} (${st.letDeductDays}d)",
         Formatters.fmtWhole(st.netSalary),
+        "",
+        "",
       )
     }
+    val deptNote = if (deptFilter != "All") " | Dept: $deptFilter" else ""
+    val sigBitmaps = buildSignatureBitmaps(signatures)
     val spec = PageSpec(
       title = activeBrand.displayTitle,
-      subtitle = "Monthly Attendance & Payroll Deduction Statement",
+      subtitle = "SALARY SHEET",
       depotLine = "${depotName.ifBlank { activeBrand.displayDepot }} Depot",
-      metaRows = listOf(listOf("Salary Month: $ym", "Formula: 3 Late = 1 Day Deduct, Abs = Basic/Days × A", "Staff: ${rows.size}")),
+      metaRows = listOf(listOf("Month: ${ym.uppercase()}$deptNote", "Days: $days", "Staff: ${rows.size}")),
       columns = listOf(
-        Col("SL", 0.45f, Paint.Align.CENTER),
-        Col("ID", 0.9f),
-        Col("Employee Name", 1.8f),
-        Col("Designation", 1.3f),
-        Col("Basic (৳)", 1.0f, Paint.Align.RIGHT),
-        Col("P", 0.45f, Paint.Align.CENTER),
-        Col("T", 0.45f, Paint.Align.CENTER),
-        Col("L", 0.45f, Paint.Align.CENTER),
-        Col("H", 0.45f, Paint.Align.CENTER),
-        Col("A", 0.45f, Paint.Align.CENTER),
-        Col("LET", 0.5f, Paint.Align.CENTER),
-        Col("L/3", 0.5f, Paint.Align.CENTER),
-        Col("Deduct (৳)", 1.0f, Paint.Align.RIGHT),
-        Col("Net Salary (৳)", 1.1f, Paint.Align.RIGHT),
+        Col("Sl", 0.38f, Paint.Align.CENTER),
+        Col("Name", 1.35f),
+        Col("Desig", 1.05f),
+        Col("Depot", 0.78f),
+        Col("Join", 0.72f, Paint.Align.CENTER),
+        Col("Basic", 0.78f, Paint.Align.RIGHT),
+        Col("Rate", 0.62f, Paint.Align.RIGHT),
+        Col("P", 0.36f, Paint.Align.CENTER),
+        Col("A", 0.36f, Paint.Align.CENTER),
+        Col("T", 0.36f, Paint.Align.CENTER),
+        Col("L", 0.36f, Paint.Align.CENTER),
+        Col("LET", 0.44f, Paint.Align.CENTER),
+        Col("H", 0.36f, Paint.Align.CENTER),
+        Col("Days", 0.42f, Paint.Align.CENTER),
+        Col("Abs Ded", 0.72f, Paint.Align.RIGHT),
+        Col("LET Ded", 0.88f, Paint.Align.RIGHT),
+        Col("Net Pay", 0.88f, Paint.Align.RIGHT),
+        Col("Recv", 0.62f, Paint.Align.CENTER),
+        Col("Sign", 0.78f, Paint.Align.CENTER),
       ),
       rows = rows,
-      footerRow = listOf("", "", "GRAND TOTAL", "", Formatters.fmtWhole(sumBasic), "", "", "", "", "", "", "", Formatters.fmtWhole(sumAbs + sumLet), Formatters.fmtWhole(sumNet)),
-      summaryLines = listOf("Net Payable In Words: ${Formatters.takaInWords(sumNet)}"),
-      signatures = listOf("Prepared By", "Checked By DIC", "RSM / Sr.RSM", "Approved By Accounts"),
+      footerRow = listOf("", "", "", "", "TOTAL", Formatters.fmtWhole(sumBasic), "", "", "", "", "", "", "", "", Formatters.fmtWhole(sumAbs), Formatters.fmtWhole(sumLet), Formatters.fmtWhole(sumNet), "", ""),
+      summaryLines = listOf(
+        "Present = IN+OUT Both Approved | Daily Rate = Basic / $days | Absent Ded. = Rate × Absent | LET Ded. = Rate × Floor(LET/3) | Net = Basic - Absent Ded. - LET Ded.",
+        "Office End: ${ModuleMath.formatTime12(config.endTime)} | LET = Entry after ${ModuleMath.formatTime12(config.lateTime)} | 3 LET = 1 Day Deduction | Checkout unlocks at ${ModuleMath.formatTime12(config.checkoutUnlockTime)}",
+      ),
+      signatures = listOf("Prepared by Depot In-Charge", "Rechecked by RSM/Sr.RSM", "Recommended by", "Approved by"),
+      signatureBitmaps = sigBitmaps,
+      shadedCols = setOf(11, 15),
+      compactTable = true,
     )
-    printPages(context, "Salary_Sheet_$ym", listOf(spec), landscape = true)
+    printPages(context, "Salary_Sheet_${ym}_$deptFilter", listOf(spec), landscape = true)
   }
 
   fun printDmgChallan(context: Context, depotName: String, challan: DmgChallan) {

@@ -2315,6 +2315,7 @@ class BillRepository(
             id = o.optString("id", uid),
             name = o.optString("name", ""),
             designation = o.optString("designation", ""),
+            department = if (o.optString("department", "Distribution").equals("Sales", true)) "Sales" else "Distribution",
             depot = o.optString("depot", ""),
             joinDate = o.optString("joinDate", ""),
             salary = o.optDouble("salary", 0.0),
@@ -2391,9 +2392,18 @@ class BillRepository(
       }
     }
 
+    val desigOrder = mapOf(
+      "Depot In-Charge" to 0,
+      "Asst. Depot In-Charge" to 1,
+      "Delivery Assistant" to 2,
+    )
     AttModuleSnapshot(
       config = config,
-      staff = staffList.sortedWith(compareBy<AttStaffUser> { !it.active }.thenBy { it.id.lowercase() }.thenBy { it.name.lowercase() }),
+      staff = staffList.sortedWith(
+        compareBy<AttStaffUser> { !it.active }
+          .thenBy { desigOrder[it.designation] ?: 99 }
+          .thenBy { it.name.lowercase() }
+      ),
       userImages = imgMap,
       holidays = holidays.sortedByDescending { it.date },
       signatures = sigMap,
@@ -2451,6 +2461,7 @@ class BillRepository(
       .put("id", staff.id.trim())
       .put("name", staff.name.trim())
       .put("designation", staff.designation.trim())
+      .put("department", if (staff.department.equals("Sales", true)) "Sales" else "Distribution")
       .put("depot", staff.depot.trim())
       .put("joinDate", staff.joinDate.trim())
       .put("salary", staff.salary)
@@ -2486,10 +2497,16 @@ class BillRepository(
       val staffId = u.userId.ifBlank { u.key }
       if (staffId.lowercase() !in existingIds) {
         val uid = Formatters.sanitizeKey(u.key.ifBlank { staffId })
+        val mappedDesig = when (u.role.shortLabel) {
+          "DIC" -> "Depot In-Charge"
+          "ADIC" -> "Asst. Depot In-Charge"
+          else -> "Delivery Assistant"
+        }
         val obj = JSONObject()
           .put("id", staffId)
           .put("name", u.name)
-          .put("designation", u.role.label)
+          .put("designation", mappedDesig)
+          .put("department", "Distribution")
           .put("depot", depotName)
           .put("joinDate", Formatters.todayIso())
           .put("salary", 0.0)

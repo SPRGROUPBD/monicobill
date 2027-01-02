@@ -25,7 +25,11 @@ object ModuleMath {
     val approved: Boolean = true,
     val isLate: Boolean = false,
     val isFull: Boolean = false,
+    val noOutPending: Boolean = false,
     val isAuto: Boolean = false,
+    val isFri: Boolean = false,
+    val isHol: Boolean = false,
+    val hasRec: Boolean = false,
     val holidayName: String = "",
     val inLocation: String = "",
     val outLocation: String = "",
@@ -49,6 +53,38 @@ object ModuleMath {
     val netSalary: Double,
     val cells: List<ResolvedAttCell>,
   )
+
+  fun formatTime12(t: String): String {
+    if (t.isBlank()) return ""
+    val parts = t.split(":")
+    val hRaw = parts.getOrNull(0)?.toIntOrNull() ?: return t
+    val m = parts.getOrNull(1)?.take(2)?.padStart(2, '0') ?: "00"
+    val ap = if (hRaw >= 12) "PM" else "AM"
+    val h = when (val mod = hRaw % 12) {
+      0 -> 12
+      else -> mod
+    }
+    return "$h:$m $ap"
+  }
+
+  fun formatTime12Compact(t: String): String {
+    if (t.isBlank()) return ""
+    val parts = t.split(":")
+    val hRaw = parts.getOrNull(0)?.toIntOrNull() ?: return t
+    val m = parts.getOrNull(1)?.take(2)?.padStart(2, '0') ?: "00"
+    val ap = if (hRaw >= 12) "p" else "a"
+    val h = when (val mod = hRaw % 12) {
+      0 -> 12
+      else -> mod
+    }
+    return "$h:$m$ap"
+  }
+
+  fun formatPrintDate(ds: String): String {
+    if (ds.isBlank()) return ""
+    val p = ds.split("-")
+    return if (p.size == 3) "${p[2]}/${p[1]}/${p[0]}" else ds
+  }
 
   fun daysInMonth(ym: String): Int {
     val parts = ym.split("-")
@@ -80,13 +116,20 @@ object ModuleMath {
     attByDate: Map<String, Map<String, AttDayRecord>>,
   ): ResolvedAttCell {
     val rec = attByDate[dateStr]?.get(staff.uid)
-    val holName = holidayMap[dateStr].orEmpty()
+    val customHol = holidayMap[dateStr].orEmpty()
     val fri = isFriday(dateStr)
+    val isHol = customHol.isNotBlank() || fri
+    val holName = customHol.ifBlank { if (fri) "Friday" else "" }
+
+    if (staff.joinDate.isNotBlank() && dateStr < staff.joinDate) {
+      return ResolvedAttCell(day = day, dateStr = dateStr, status = "", isAuto = true, isFri = fri, isHol = isHol, holidayName = holName)
+    }
 
     if (rec != null && rec.status.isNotBlank()) {
       val lateTime = config.lateTime.ifBlank { "09:10" }
-      val isLate = rec.inTime.isNotBlank() && rec.inTime > lateTime && rec.status !in listOf("L", "H", "A")
-      val isFull = rec.approved && rec.status !in listOf("L", "H", "A") && rec.inTime.isNotBlank() && rec.outTime.isNotBlank()
+      val isLate = (rec.status == "P" || rec.status == "T") && rec.inTime.isNotBlank() && rec.inTime > lateTime
+      val isFull = rec.approved && rec.status !in listOf("L", "H") && rec.inTime.isNotBlank() && rec.outTime.isNotBlank()
+      val noOutPending = !isFull && (rec.status == "P" || rec.status == "T") && rec.outTime.isBlank()
       return ResolvedAttCell(
         day = day,
         dateStr = dateStr,
@@ -96,7 +139,11 @@ object ModuleMath {
         approved = rec.approved,
         isLate = isLate,
         isFull = isFull,
+        noOutPending = noOutPending,
         isAuto = false,
+        isFri = fri,
+        isHol = isHol,
+        hasRec = true,
         holidayName = holName,
         inLocation = rec.inLocation,
         outLocation = rec.outLocation,
@@ -104,20 +151,14 @@ object ModuleMath {
       )
     }
 
-    if (dateStr > todayIso) return ResolvedAttCell(day = day, dateStr = dateStr, status = "", isAuto = true, holidayName = holName)
-    if (holName.isNotBlank() || fri) {
-      return ResolvedAttCell(day = day, dateStr = dateStr, status = "H", approved = true, isAuto = true, holidayName = holName.ifBlank { "Friday" })
+    if (!staff.active) {
+      return ResolvedAttCell(day = day, dateStr = dateStr, status = if (isHol) "H" else "", approved = true, isAuto = true, isFri = fri, isHol = isHol, holidayName = holName)
     }
-    if (staff.joinDate.isNotBlank() && dateStr < staff.joinDate) {
-      return ResolvedAttCell(day = day, dateStr = dateStr, status = "", isAuto = true)
+    if (dateStr > todayIso) return ResolvedAttCell(day = day, dateStr = dateStr, status = "", isAuto = true, isFri = fri, isHol = isHol, holidayName = holName)
+    if (isHol) {
+      return ResolvedAttCell(day = day, dateStr = dateStr, status = "H", approved = true, isAuto = true, isFri = fri, isHol = true, holidayName = holName)
     }
-    if (!staff.active && staff.deactivatedAt.isNotBlank() && dateStr > staff.deactivatedAt) {
-      return ResolvedAttCell(day = day, dateStr = dateStr, status = "", isAuto = true)
-    }
-    if (staff.active && dateStr <= todayIso) {
-      return ResolvedAttCell(day = day, dateStr = dateStr, status = "A", approved = true, isAuto = true)
-    }
-    return ResolvedAttCell(day = day, dateStr = dateStr, status = "", isAuto = true)
+    return ResolvedAttCell(day = day, dateStr = dateStr, status = "A", approved = true, isAuto = true, isFri = false, isHol = false)
   }
 
   fun computeStaffMonthStats(
@@ -136,20 +177,21 @@ object ModuleMath {
       val dateStr = "$ym-${d.toString().padStart(2, '0')}"
       val c = resolveAttCell(staff, dateStr, d, todayIso, config, holidayMap, attByDate)
       cells.add(c)
-      when (c.status) {
-        "P" -> {
-          p++
-          if (c.isLate) let++
-          if (c.approved && (c.inTime.isBlank() || c.outTime.isBlank())) inc++
+      if (c.isFull) {
+        p++
+      } else if (c.status in listOf("P", "A", "T", "L", "H")) {
+        if (staff.active || c.hasRec || c.status == "H") {
+          when (c.status) {
+            "P" -> p++
+            "A" -> a++
+            "T" -> t++
+            "L" -> l++
+            "H" -> h++
+          }
         }
-        "T" -> {
-          t++
-          if (c.isLate) let++
-        }
-        "A" -> a++
-        "L" -> l++
-        "H" -> h++
       }
+      if (c.isLate) let++
+      if (c.noOutPending) inc++
     }
     val basic = staff.salary
     val dailyRate = if (days > 0) round(basic / days) else 0.0
